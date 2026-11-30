@@ -196,7 +196,14 @@ export class ArmoryMechanismView {
     const linkGeometry = track(new THREE.TorusGeometry(0.026, 0.0095, 7, 14));
 
     linkGeometry.scale(1, 1.45, 1);
-    this.links = new THREE.InstancedMesh(linkGeometry, ladderMaterial, LINKS);
+    // (A copy of the ladders' metal, the same in every way: one material drawn
+    // both instanced and not had its program settings worked out again every
+    // time it changed between the two, twice a frame.)
+    const linkMaterial = track(ladderMaterial.clone());
+
+    linkMaterial.onBeforeCompile = ladderMaterial.onBeforeCompile;
+    linkMaterial.customProgramCacheKey = ladderMaterial.customProgramCacheKey;
+    this.links = new THREE.InstancedMesh(linkGeometry, linkMaterial, LINKS);
     this.links.frustumCulled = false;
     this.group.add(this.links);
 
@@ -321,10 +328,8 @@ export class ArmoryMechanismView {
       }
     }
 
-    for (const part of this.roller.children) {
-      part.frustumCulled = false;
-    }
-
+    // (Culled like anything else: each part's bounds turn with the roller, and
+    // its 31 parts were drawn every frame from anywhere on the map.)
     this.roller.position.set(DRUM_X, DRUM_Y, 0);
     this.group.add(this.roller);
   }
