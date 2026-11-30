@@ -25,6 +25,14 @@ function meshes(root: THREE.Object3D): THREE.Mesh[] {
 describe("Arena meshes", () => {
   const arena = buildArena(ARENA_LAYOUT);
   const all = meshes(arena);
+  const broken =
+    (ARENA_LAYOUT.brokenConcrete?.length ?? 0) +
+    (ARENA_LAYOUT.brokenSlabs?.length ?? 0);
+  // Floors drawn as boxes (a broken slab's are collision only).
+  const drawnPlatforms = ARENA_LAYOUT.platforms.filter((p) => !p.hidden);
+  /** Which merged mesh a piece is drawn in. */
+  const drawnAs = (e: { shape: string }): string =>
+    e.shape === "slab" ? "rock" : e.shape;
   // The piles are four merged meshes at most: bags, bricks, planks and chunks.
   // A pile the game animates (a generator) has its own meshes: one per shape.
   const pileMeshes =
@@ -32,20 +40,11 @@ describe("Arena meshes", () => {
       ARENA_LAYOUT.piles
         .filter((p) => !p.animated)
         // (Broken rock and slabs are one merged mesh.)
-        .flatMap((p) =>
-          p.elements.map((e) => (e.shape === "slab" ? "rock" : e.shape)),
-        ),
+        .flatMap((p) => p.elements.map(drawnAs)),
     ).size +
     ARENA_LAYOUT.piles
       .filter((p) => p.animated)
-      .reduce(
-        (n, p) =>
-          n +
-          new Set(
-            p.elements.map((e) => (e.shape === "slab" ? "rock" : e.shape)),
-          ).size,
-        0,
-      );
+      .reduce((n, p) => n + new Set(p.elements.map(drawnAs)).size, 0);
 
   it("builds the floor, the perimeter walls, every solid, every roof and lintel, and every ladder", () => {
     const steps = ARENA_LAYOUT.stairs.reduce((n, s) => n + s.steps, 0);
@@ -56,9 +55,10 @@ describe("Arena meshes", () => {
     const expected =
       1 + // the arena floor (one merged mesh with a hole under each grate)
       4 +
-      ARENA_LAYOUT.platforms.length +
+      drawnPlatforms.length +
       (CEILING_SLAB_MESHES - 1) + // the wooden slab is drawn in several meshes
       ARENA_LAYOUT.walls.filter((w) => !w.hidden).length +
+      broken + // each broken column, wall end or crater: one mesh
       pileMeshes +
       ARENA_LAYOUT.curves.length + // a wavy-topped barrier is one mesh
       (ARENA_LAYOUT.decals.length > 0 ? 1 : 0) + // every floor mark, merged
@@ -79,7 +79,9 @@ describe("Arena meshes", () => {
 
   it("is lightweight: meshes share one box and a handful of materials", () => {
     const geometries = new Set(all.map((m) => m.geometry));
-    const materials = new Set(all.map((m) => m.material));
+    const materials = new Set(
+      all.flatMap((m) => (Array.isArray(m.material) ? m.material : [m.material])),
+    );
 
     // One box, the two tanks (one merged mesh each), the merged steel, the merged floor, the
     // vent floor and walls, a merged grate each, and a wedge per ramp.
@@ -97,6 +99,7 @@ describe("Arena meshes", () => {
         (ARENA_LAYOUT.decals.length > 0 ? 1 : 0) + // the floor marks
         (ARENA_LAYOUT.panes.length > 0 ? 1 : 0) + // the slanted glass
         ARENA_LAYOUT.ramps.length +
+        broken + // a geometry per piece of broken concrete
         CEILING_SLAB_MESHES, // the wooden slab's merged parts
     );
     // ...plus the two piece materials and the one for the floor marks.
@@ -105,7 +108,7 @@ describe("Arena meshes", () => {
 
   it("floors (and only floors) are concrete, from a few shared materials and textures", () => {
     const floorIds = new Set(
-      ARENA_LAYOUT.platforms
+      drawnPlatforms
         .filter((p) => (p.role ?? "floor") === "floor")
         .map((p) => `${p.minX},${p.maxX},${p.minZ},${p.maxZ}`),
     );
@@ -182,23 +185,28 @@ describe("Arena meshes", () => {
   });
 
   it("every wall is brick (the accent) or painted concrete: 3 shared materials, one texture set, matte", () => {
-    const painted = all.filter((m) =>
-      /^PaintedConcrete/.test((m.material as THREE.Material).name),
-    );
-    const bricks = all.filter((m) =>
-      /^Brick/.test((m.material as THREE.Material).name),
-    );
-    const materials = new Set(painted.map((m) => m.material));
+    // (A broken piece's outer faces are in its wall's material, its broken
+    // faces in the fractured core: the first of its two.)
+    const outer = (m: THREE.Mesh): THREE.Material =>
+      Array.isArray(m.material) ? m.material[0] : m.material;
+    const painted = all.filter((m) => /^PaintedConcrete/.test(outer(m).name));
+    const bricks = all.filter((m) => /^Brick/.test(outer(m).name));
+    const materials = new Set(painted.map(outer));
     const maps = new Set(
-      painted.map((m) => (m.material as THREE.MeshStandardMaterial).map),
+      painted.map((m) => (outer(m) as THREE.MeshStandardMaterial).map),
     );
-    const wallCount = ARENA_LAYOUT.walls.filter(
-      (w) => (w.role ?? "floor") === "wall",
-    ).length;
+    // Drawn walls: the boxes, and the broken pieces drawn in their place.
+    const wallCount =
+      ARENA_LAYOUT.walls.filter(
+        (w) => (w.role ?? "floor") === "wall" && !w.hidden,
+      ).length + (ARENA_LAYOUT.brokenConcrete?.length ?? 0);
 
     // The unfinished rooftop walls are exposed blockwork, not painted.
     const raw = ARENA_LAYOUT.walls.filter(
-      (w) => (w.role ?? "floor") === "wall" && rawSurfaceFor(w.id) !== null,
+      (w) =>
+        (w.role ?? "floor") === "wall" &&
+        !w.hidden &&
+        rawSurfaceFor(w.id) !== null,
     ).length;
 
     // Every wall piece (the wall over each door included) and the four perimeter walls.
@@ -209,7 +217,7 @@ describe("Arena meshes", () => {
     expect(maps.size).toBeLessThanOrEqual(3);
 
     for (const mesh of painted) {
-      const material = mesh.material as THREE.MeshStandardMaterial;
+      const material = outer(mesh) as THREE.MeshStandardMaterial;
 
       expect(material.metalness).toBe(0);
       expect(material.emissive.getHex()).toBe(0);

@@ -44,12 +44,16 @@ export function doorPassage(
   door: DoorDefinition,
 ): DoorPassage {
   const { x, z } = doorOpening(room, door);
+  // A room sunk below the ground (the Ruins chamber) is entered at the
+  // ground's level: its doorway opens onto steps down. Stand on what is there.
+  const feet =
+    room.floorY < 0 ? world.floorBelow(x, z, 0.05).y : room.floorY;
 
-  if (!world.isBlocked(x, z, room.floorY, RADIUS, STANDING)) {
+  if (!world.isBlocked(x, z, feet, RADIUS, STANDING)) {
     return "open";
   }
 
-  return world.isBlocked(x, z, room.floorY, RADIUS, CROUCHING)
+  return world.isBlocked(x, z, feet, RADIUS, CROUCHING)
     ? "sealed"
     : "crouch";
 }

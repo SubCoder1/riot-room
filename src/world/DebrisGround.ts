@@ -16,9 +16,16 @@ import { meshVertices } from "./PileMeshes";
  * wall). Pieces go from the bottom up, so each one rests on a piece already
  * settled. `floor` is the height of the floor under them; `onDeck` limits the
  * pass to pieces lying on top of it (not the ones hanging from its edge).
+ * `onlyBelow` counts as support only what is at or under the piece's own
+ * lowest point (otherwise a taller neighbour's top beside it counts, and a
+ * rock next to a bigger one is left hanging in the air).
  * Returns how many pieces were lowered.
  */
-export function groundPieces(elements: PileElement[], onDeck = false): number {
+export function groundPieces(
+  elements: PileElement[],
+  onDeck = false,
+  onlyBelow = false,
+): number {
   interface Info {
     e: PileElement;
     low: number;
@@ -74,6 +81,11 @@ export function groundPieces(elements: PileElement[], onDeck = false): number {
 
   const supportUnder = (self: Info, x: number, z: number): number => {
     let height = 0;
+    // What the piece could rest on: nothing higher than its own lowest point,
+    // and (strictly) only what is right under it, not a neighbour's side
+    // within a hand's width of it.
+    const limit = onlyBelow ? self.low + 0.02 : Infinity;
+    const reach = onlyBelow ? 0.05 : 0.15;
 
     for (const q of infos) {
       if (q === self) continue;
@@ -83,14 +95,18 @@ export function groundPieces(elements: PileElement[], onDeck = false): number {
 
       if (q.surface) {
         for (const v of q.surface) {
-          if (Math.hypot(v.x - x, v.z - z) < 0.15) {
+          if (Math.hypot(v.x - x, v.z - z) < reach && v.y <= limit) {
             height = Math.max(height, v.y);
           }
         }
       } else {
         const [hx, , hz] = halfExtents(q.e);
 
-        if (Math.abs(q.e.x - x) < hx && Math.abs(q.e.z - z) < hz) {
+        if (
+          Math.abs(q.e.x - x) < hx &&
+          Math.abs(q.e.z - z) < hz &&
+          q.top <= limit
+        ) {
           height = Math.max(height, q.top);
         }
       }
@@ -114,7 +130,9 @@ export function groundPieces(elements: PileElement[], onDeck = false): number {
 
     const gap = info.low - supportUnder(info, info.at.x, info.at.z);
 
-    if (gap > 0.004 && gap < 0.4) {
+    // (Strictly, a piece set high on a rubble pile that lands off the pile's
+    // edge drops all the way down, not only a hand's width.)
+    if (gap > 0.004 && gap < (onlyBelow ? 0.8 : 0.4)) {
       const lower = gap + Math.min(0.03, long * 0.12) * 0.5;
 
       e.y -= lower;

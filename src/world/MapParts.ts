@@ -38,6 +38,7 @@ import {
   type StairsDefinition,
   type Zone,
   type ZoneKind,
+  type SunkenFloor,
 } from "./ArenaLayout";
 import { buildBarrierShape, buildPile, type BarrierStyle } from "./PileShapes";
 
@@ -1830,6 +1831,117 @@ export class MapBuilder {
 
     (layout.shotSolids ?? []).slice(before.shotSolids).forEach(shift);
     (layout.fireDrums ?? []).slice(before.fireDrums).forEach(shift);
+  }
+
+  /** Sinks parts of the ground floor (see ArenaLayout.sunkenFloors). */
+  public sinkFloor(areas: SunkenFloor[]): void {
+    (this.layout.sunkenFloors ??= []).push(...areas);
+  }
+
+  /**
+   * Builds something with `build`, then moves everything it added by `dy`
+   * up (or down): its rooms' floors, piles, collision boxes (and their
+   * frames), platforms, lights, decals, posters, fire drums, spray paint,
+   * structural steel and broken concrete. For a part of the map authored on
+   * a floor at 0 that really lies lower (the Ruins chamber, sunk below the
+   * ground floor).
+   */
+  public translateY(dy: number, build: () => void): void {
+    const layout = this.layout;
+    const before = {
+      rooms: layout.rooms.length,
+      piles: layout.piles.length,
+      walls: layout.walls.length,
+      platforms: layout.platforms.length,
+      lights: layout.lights.length,
+      decals: layout.decals.length,
+      posters: layout.posters.length,
+      shotSolids: layout.shotSolids?.length ?? 0,
+      fireDrums: layout.fireDrums?.length ?? 0,
+      graffiti: layout.graffiti?.length ?? 0,
+      steel: layout.steel.length,
+      brokenConcrete: layout.brokenConcrete?.length ?? 0,
+    };
+
+    build();
+
+    const box = (b: BoxSolid): void => {
+      b.height += dy;
+      b.bottom = (b.bottom ?? 0) + dy;
+
+      if (b.base !== undefined) b.base += dy;
+      if (b.blockTop !== undefined) b.blockTop += dy;
+
+      for (const part of b.frame ?? []) {
+        part.minY += dy;
+        part.maxY += dy;
+      }
+    };
+
+    layout.rooms.slice(before.rooms).forEach((r) => {
+      r.floorY += dy;
+    });
+    layout.piles.slice(before.piles).forEach((pile) => {
+      pile.baseY += dy;
+    });
+
+    for (const b of [
+      ...layout.walls.slice(before.walls),
+      ...layout.platforms.slice(before.platforms),
+      ...(layout.shotSolids ?? []).slice(before.shotSolids),
+    ]) {
+      if (b.kind === "box") box(b);
+    }
+
+    layout.lights.slice(before.lights).forEach((l) => {
+      l.y += dy;
+
+      if (l.target) l.target.y += dy;
+    });
+
+    for (const item of [
+      ...layout.decals.slice(before.decals),
+      ...layout.posters.slice(before.posters),
+      ...(layout.fireDrums ?? []).slice(before.fireDrums),
+      ...(layout.graffiti ?? []).slice(before.graffiti),
+    ]) {
+      item.y += dy;
+    }
+
+    layout.steel.slice(before.steel).forEach((member) => {
+      member.from = [member.from[0], member.from[1] + dy, member.from[2]];
+      member.to = [member.to[0], member.to[1] + dy, member.to[2]];
+
+      // (A column's solid is also among the walls it was pushed to, or not:
+      // move it here only if it is not one of those, so it moves once.)
+      if (member.solid && !layout.walls.includes(member.solid)) {
+        box(member.solid);
+      }
+    });
+
+    const rust = (bars: Array<[number, number, number, number, number, number]>): void => {
+      for (const bar of bars) {
+        bar[1] += dy;
+        bar[4] += dy;
+      }
+    };
+
+    (layout.brokenConcrete ?? []).slice(before.brokenConcrete).forEach((def) => {
+      if (def.kind === "column") {
+        def.bottom += dy;
+        def.top += dy;
+
+        for (const b of def.breaks) {
+          b.y0 += dy;
+          b.y1 += dy;
+        }
+      } else {
+        def.y0 += dy;
+        def.y1 += dy;
+      }
+
+      rust(def.rust);
+    });
   }
 
   /** A flat mark on a floor (drawn only), such as oil or a faded line. */

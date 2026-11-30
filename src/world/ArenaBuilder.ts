@@ -20,6 +20,8 @@ import {
   type RampSolid,
   type StairsDefinition,
 } from "./ArenaLayout";
+import { createBrokenConcrete } from "./BrokenConcrete";
+import { createBrokenSlabs } from "./BrokenSlab";
 import { CEILING_SLAB_ID } from "./CeilingSlab";
 import { createCeilingSlabMesh } from "./CeilingSlabMesh";
 import { createCurvedTops } from "./CurvedTops";
@@ -335,7 +337,9 @@ const ventBars = weather(
 export function createArenaFloor(layout: ArenaLayout): THREE.Group {
   const group = new THREE.Group();
   const halfZ = layout.depth / 2;
-  const holes = ventBlocks(layout.vents);
+  const sunken = layout.sunkenFloors ?? [];
+  // Sunk parts of the floor are cut out like the grates, and drawn lower.
+  const holes = [...ventBlocks(layout.vents), ...sunken];
   const xs = new Set<number>([ARENA_MIN_X, ARENA_MAX_X]);
   const zs = new Set<number>([-halfZ, halfZ]);
 
@@ -346,8 +350,16 @@ export function createArenaFloor(layout: ArenaLayout): THREE.Group {
     zs.add(g.maxZ);
   }
 
-  const xList = [...xs].sort((a, b) => a - b);
-  const zList = [...zs].sort((a, b) => a - b);
+  // Lines a rounding error apart are one line: otherwise a sliver of slab, no
+  // thicker than the error, is left between them, and at the edge of a sunk
+  // floor its face stands up out of the pit as a band nothing stops (the
+  // vents' 1.2 m blocks end at z 6.000000000000001, the Ruins hall at 6).
+  const merged = (values: Set<number>): number[] =>
+    [...values]
+      .sort((a, b) => a - b)
+      .filter((v, i, list) => i === 0 || v - list[i - 1] > 1e-6);
+  const xList = merged(xs);
+  const zList = merged(zs);
   const cells: Array<[number, number, number, number, number, number]> = [];
 
   for (let i = 0; i + 1 < xList.length; i++) {
@@ -372,6 +384,18 @@ export function createArenaFloor(layout: ArenaLayout): THREE.Group {
         zList[j + 1] - zList[j],
       ]);
     }
+  }
+
+  // The sunk floors: the same slab, its top at their level.
+  for (const s of sunken) {
+    cells.push([
+      (s.minX + s.maxX) / 2,
+      s.y - 0.2,
+      (s.minZ + s.maxZ) / 2,
+      s.maxX - s.minX,
+      0.4,
+      s.maxZ - s.minZ,
+    ]);
   }
 
   const floor = mergedBoxes(cells, industrialMaterials.floor("worn"), false);
@@ -574,6 +598,21 @@ export function createOuterWalls(layout: ArenaLayout): THREE.Group {
 /** How far a drawn wall, roof or floor reaches into its neighbours (m). */
 const SEAM_OVERLAP = 0.012;
 
+/** What a wall (or an unfinished surface) with this id is drawn in. */
+export function wallMaterialFor(id: string): THREE.Material {
+  const raw = rawSurfaceFor(id);
+
+  return raw
+    ? industrialMaterials.raw(raw)
+    : isBrickWall(id)
+      ? industrialMaterials.brick(
+          industrialMaterials.brickVariantFor(brickGroup(id)),
+        )
+      : industrialMaterials.paintedConcrete(
+          industrialMaterials.paintedVariantFor(id),
+        );
+}
+
 /** A floor slab, wall, railing or ledge: coloured by its role. */
 export function createPlatform(
   solid: BoxSolid,
@@ -601,29 +640,21 @@ export function createPlatform(
     solid.height,
     solid.glass
       ? industrialMaterials.glass()
-      : rawSurfaceFor(solid.id)
-        ? industrialMaterials.raw(rawSurfaceFor(solid.id)!)
-        : solid.role === "wall" && isBrickWall(solid.id)
-          ? industrialMaterials.brick(
-              industrialMaterials.brickVariantFor(brickGroup(solid.id)),
+      : solid.role === "wall" || rawSurfaceFor(solid.id)
+        ? wallMaterialFor(solid.id)
+        : solid.role === "railing"
+          ? // Concrete barriers: three looks, spread by id (the slices of
+            // one barrier share its look).
+            industrialMaterials.barrier(
+              industrialMaterials.barrierVariantFor(solid.id.split("~")[0]),
             )
-          : solid.role === "wall"
-            ? industrialMaterials.paintedConcrete(
-                industrialMaterials.paintedVariantFor(solid.id),
-              )
-            : solid.role === "railing"
-              ? // Concrete barriers: three looks, spread by id (the slices of
-                // one barrier share its look).
-                industrialMaterials.barrier(
-                  industrialMaterials.barrierVariantFor(solid.id.split("~")[0]),
-                )
-              : solid.role && solid.role !== "floor"
-                ? roleMaterials[solid.role]
-                : industrialMaterials.floor(
-                    // (The slices of one floor share its look: a seam of two textures runs
-                    // between neighbours otherwise.)
-                    industrialMaterials.floorVariantFor(solid.id.split("~")[0]),
-                  ),
+          : solid.role && solid.role !== "floor"
+            ? roleMaterials[solid.role]
+            : industrialMaterials.floor(
+                // (The slices of one floor share its look: a seam of two textures runs
+                // between neighbours otherwise.)
+                industrialMaterials.floorVariantFor(solid.id.split("~")[0]),
+              ),
     solid.base ?? solid.bottom ?? 0,
     !solid.glass &&
       (solid.role === "wall" || solid.role === "roof" || solid.role === "floor")
@@ -1107,6 +1138,9 @@ export function buildArena(layout: ArenaLayout): THREE.Group {
   }));
 
   for (const platform of layout.platforms) {
+    // Collision only: drawn as a broken slab (see BrokenSlab).
+    if (platform.hidden) continue;
+
     // The vent openings set into this floor (same height, inside its bounds).
     const holes =
       platform.role === "floor"
@@ -1162,6 +1196,12 @@ export function buildArena(layout: ArenaLayout): THREE.Group {
     }
   }
 
+  arena.add(createBrokenConcrete(layout.brokenConcrete ?? [], wallMaterialFor));
+  arena.add(
+    createBrokenSlabs(layout.brokenSlabs ?? [], (id) =>
+      industrialMaterials.floor(industrialMaterials.floorVariantFor(id)),
+    ),
+  );
   arena.add(createPiles(layout));
   arena.add(createGlassPanes(layout));
   arena.add(createCurvedTops(layout));

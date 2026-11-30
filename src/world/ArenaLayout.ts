@@ -1,3 +1,5 @@
+import type { BrokenConcreteDefinition } from "./BrokenConcrete";
+import type { BrokenSlabDefinition } from "./BrokenSlab";
 import { SLIDE_COVER_SCALE, isSlideHatch, slideDistance } from "./SlideHatch";
 
 /**
@@ -515,6 +517,47 @@ export interface ArenaLayout {
   shotSolids?: BoxSolid[];
   /** Slanted panes of tinted glass (drawn; their collision is hidden boxes). */
   panes: GlassPaneDefinition[];
+  /**
+   * Broken concrete drawn in its real shape (a column with a corner gone, a
+   * wall face burst in); its collision is the wall solids round it.
+   */
+  brokenConcrete?: BrokenConcreteDefinition[];
+  /**
+   * Floor slabs whose edge has broken away, drawn in their real shape; their
+   * collision is the slab's own boxes in `platforms` (marked hidden there).
+   */
+  brokenSlabs?: BrokenSlabDefinition[];
+  /**
+   * Parts of the ground floor sunk below it (the Ruins chamber): inside each
+   * the ground is at `y`, not 0, and the arena's floor slab is cut away over
+   * it (a lower slab is drawn there instead).
+   */
+  sunkenFloors?: SunkenFloor[];
+}
+
+/** A rectangle of the ground floor whose ground lies at `y` (below 0). */
+export interface SunkenFloor {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  y: number;
+}
+
+/** Where the ground is at (x, z): 0, or a sunken floor's level there. */
+export function groundBase(
+  layout: Pick<ArenaLayout, "sunkenFloors">,
+  x: number,
+  z: number,
+): number {
+  // (Edges included: sunk areas that share an edge leave no seam at 0 on it.)
+  for (const s of layout.sunkenFloors ?? []) {
+    if (x >= s.minX && x <= s.maxX && z >= s.minZ && z <= s.maxZ) {
+      return s.y;
+    }
+  }
+
+  return 0;
 }
 
 /** One tilted pane of tinted glass: four corners, in order round its edge. */

@@ -3,6 +3,7 @@ import {
   ARENA_MAX_X,
   ARENA_MIN_X,
   allSolids,
+  groundBase,
   type ArenaLayout,
   type BoxSolid,
   type RampSolid,
@@ -157,8 +158,12 @@ export class ArenaCollision {
   /** Solids that are not boxes or ramps (always checked). */
   private readonly loose: Solid[] = [];
 
+  /** Where the ground lies below 0 (the sunk Ruins chamber). */
+  private readonly sunken: Pick<ArenaLayout, "sunkenFloors">;
+
   constructor(layout: ArenaLayout = ARENA_LAYOUT) {
     this.solids = allSolids(layout);
+    this.sunken = { sunkenFloors: layout.sunkenFloors ?? [] };
     this.shotSolids = layout.shotSolids ?? [];
 
     for (const solid of this.solids) {
@@ -443,6 +448,11 @@ export class ArenaCollision {
     return top > limit && this.solidBottom(solid) < headTop;
   }
 
+  /** The bare ground at (x, z): 0, or lower where the floor is sunk. */
+  public groundBase(x: number, z: number): number {
+    return groundBase(this.sunken, x, z);
+  }
+
   /**
    * The surface something dropped at (x, z) from `fromY` comes to rest on:
    * the highest top at or below it, ignoring walls and railings (a thing that
@@ -455,7 +465,7 @@ export class ArenaCollision {
     fromY: number,
     ignoring?: (id: string) => boolean,
   ): { y: number; id: string } {
-    let best = { y: 0, id: "ground" };
+    let best = { y: this.groundBase(x, z), id: "ground" };
 
     for (const solid of this.near(x, z, 0)) {
       if (
@@ -539,7 +549,7 @@ export class ArenaCollision {
     headX = 0,
     headZ = 0,
   ): number {
-    let ground = 0;
+    let ground = this.groundBase(x, z);
     const heading = Math.hypot(headX, headZ);
 
     for (const solid of this.near(x, z, stepReach)) {

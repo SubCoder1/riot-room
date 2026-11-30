@@ -271,7 +271,11 @@ export class IndustrialMaterialLibrary {
   }
 
   /** Which painted variant a wall gets, spread by its id (the same every run). */
-  public paintedVariantFor(id: string): PaintedVariant {
+  public paintedVariantFor(fullId: string): PaintedVariant {
+    // The slices of one broken wall (`<wall>~<n>`) and the pieces left round
+    // a break in it (`<wall>#<n>`) share their wall's look: a look each
+    // showed as a hard seam between neighbouring pieces.
+    const id = fullId.split(/[~#]/)[0];
     let hash = 2166136261;
 
     for (let i = 0; i < id.length; i++) {

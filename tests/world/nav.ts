@@ -318,13 +318,20 @@ export function distanceAtHeight(
   );
 }
 
+/**
+ * Feet heights scanned for a point, in 5 cm units: from the sunk Ruins
+ * chamber's floor (1.2 m below the ground) up past the roofs.
+ */
+const H_MIN = -40;
+const H_MAX = 300;
+
 /** Shortest walking distance to a point (the lowest over every height there). */
 export function distanceTo(field: Field, x: number, z: number): number {
   const i = cellI(x);
   const j = cellJ(z);
   let best = Infinity;
 
-  for (let h = -1; h <= 300; h++) {
+  for (let h = H_MIN; h <= H_MAX; h++) {
     best = Math.min(best, field.distance.get(key({ i, j, h })) ?? Infinity);
   }
 
@@ -341,7 +348,7 @@ export function pathTo(
   let at: Node | null = null;
   let best = Infinity;
 
-  for (let h = 0; h <= 300; h++) {
+  for (let h = H_MIN; h <= H_MAX; h++) {
     const d = field.distance.get(key({ i, j, h })) ?? Infinity;
 
     if (d < best) {
@@ -413,9 +420,13 @@ export function reachableStands(
   const stands: Array<{ x: number; z: number; feet: number }> = [];
 
   for (const k of field.distance.keys()) {
-    const h = Math.floor(k / (COLS * ROWS));
-    const j = Math.floor((k % (COLS * ROWS)) / COLS);
-    const i = k % COLS;
+    // (Keys below the ground, in the sunk chamber, are negative: decode
+    // with a floored remainder.)
+    const n = COLS * ROWS;
+    const h = Math.floor(k / n);
+    const rest = k - h * n;
+    const j = Math.floor(rest / COLS);
+    const i = rest % COLS;
 
     if (i % step === 0 && j % step === 0) {
       stands.push({ x: cellX(i), z: cellZ(j), feet: h * 0.05 });
