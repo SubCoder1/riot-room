@@ -1156,26 +1156,37 @@ export function furnishPowerGrid(map: MapBuilder, floorY: number): void {
   {
     const p = new Pieces();
     const s1 = main.sockets[0];
+    // Black rubber, like the rest of the site wiring. Inside the room it runs
+    // nearly straight from the generator to the door's east side (west of the
+    // live lead out of the generator's third socket: they never cross), out
+    // along the wall's outside face and in under the board's back.
     const trunk: XZ[] = [
       [s1.x - 0.22, s1.z],
-      [5.0, -22.6],
-      [4.2, -21.2],
-      [3.7, -19.6],
-      [3.1, -18.2],
-      [3.0, -17.2],
-      [3.35, -16.72],
-      [DB[0] - 0.22, DB[1] - 0.12],
+      [5.22, -22.3],
+      [5.0, -21.7],
+      [4.78, -20.6],
+      [4.66, -19.4],
+      [4.6, -18.3],
+      [4.4, -17.66],
+      [3.95, -17.52],
+      [3.6, -17.32],
+      [3.62, -17.02],
+      [3.85, -16.96],
+      [4.15, -16.96],
+      [DB[0] - 0.22, DB[1] - 0.4],
       [DB[0] - 0.22, DB[1] - 0.25],
     ];
+    const T = 0.05;
 
-    run(p, trunk, 0.065, 0, 0);
+    const trunkCurve = run(p, trunk, T, 0, 10);
     // The plug lead: a short vertical piece from the floor run up into the
     // socket, so the cable visibly enters the generator.
-    plug(p, s1, [-1, 0], 0.065, 0);
-    ramp(p, 3.0, -17.15, Math.PI / 2);
+    plug(p, s1, [-1, 0], T, 10);
+    ramp(p, 3.6, -17.15, Math.PI / 2);
+    trunkDamage(p, trunkCurve, [4.7, -20.1], [4.62, -18.7], T);
     // The trunk, the walkway lead and the reel's lead each rise into it.
     distributionBoard(p, DB[0], DB[1] - 0.29, [
-      [-0.22, 0.065, cableColor(0)],
+      [-0.22, T, cableColor(10)],
       [0, 0.044, cableColor(11)],
       [0.22, 0.036, cableColor(13)],
     ]);
@@ -1208,6 +1219,12 @@ export function furnishPowerGrid(map: MapBuilder, floorY: number): void {
 
     // A cable reel beside the mast, its lead taken to the board.
     reel(p, 6.55, -16.45, Math.PI / 2, 13);
+
+    // Two sockets on its east flange: the vault puddle's live leads are
+    // plugged in there (ElectricPuddleView draws them).
+    for (const dz of [-0.06, 0.06]) {
+      p.box(6.745, 0.2, -16.45 + dz, 0.03, 0.1, 0.07, BLACK);
+    }
     run(
       p,
       [
@@ -1238,35 +1255,77 @@ export function furnishPowerGrid(map: MapBuilder, floorY: number): void {
       },
     ]);
 
-    // The dock mast's lead goes straight to the generator's second socket,
-    // along the north wall's foot, down the power room's east wall, through the
-    // east door (z -21.5 to -19.5).
+    // The dock mast's lead: along the north wall's foot outside, round the
+    // corner and down the power room's east wall's outside face (x 8.5), up
+    // into a gland box on it, through the wall, and up the wall inside into
+    // the distribution box there (see `furnishPowerRoomWiring`).
     const q = new Pieces();
-    const s2 = main.sockets[1];
+    const D = 0.05;
+    const color = cableColor(11);
     const lead: XZ[] = [
       foot(sup("support-dock-1")),
       [10.0, -23.82],
-      [7.7, -23.82],
-      [7.28, -23.5],
-      [7.22, -22.5],
-      [7.22, -21.4],
-      [7.0, -20.75],
-      [6.85, -20.5],
-      [6.3, -21.1],
-      [5.85, -21.8],
-      [s2.x - 0.22, s2.z],
+      [8.9, -23.8],
+      [8.64, -23.4],
+      [8.62, -22.3],
+      [8.62, -21.75],
     ];
+    const boxZ = -21.5;
 
-    clips(q, upTo(run(q, lead, 0.05, 0, 1), lead[6]), 0.9, 0.05);
-    plug(q, s2, [-1, 0], 0.05, 1);
-    ramp(q, 6.85, -20.5, 0);
+    clips(q, run(q, lead, D, 0, 11), 0.9, D);
+    // Outside: a weatherproof box on the wall, the lead rising into its bottom.
+    q.box(8.56, 0.22, boxZ, 0.12, 0.26, 0.22, CHARCOAL);
+    q.box(8.625, 0.25, boxZ, 0.01, 0.2, 0.18, GUNMETAL);
+    cable3(
+      q,
+      [
+        [8.62, D / 2 + 0.004, -21.75],
+        [8.6, 0.06, -21.6],
+        [8.565, 0.14, -21.52],
+        gland(q, 8.56, 0.22, boxZ, "y", -1, D),
+      ],
+      D,
+      color,
+      0.04,
+    );
+    // Inside: a plate over the hole; the lead out of its gland, up the wall
+    // (clipped) and into a gland in the distribution box's south side (the box
+    // x 8.06 to 8.2, z -22.5 to -22.1, 1.15 to 1.6 up).
+    const wallX = 8.2 - D / 2 - 0.006;
+
+    q.box(8.17, 0.15, boxZ, 0.06, 0.3, 0.26, GUNMETAL);
+    cable3(
+      q,
+      [
+        gland(q, 8.14, 0.3, boxZ, "x", -1, D),
+        [8.08, 0.34, boxZ],
+        [wallX - 0.01, 0.5, boxZ - 0.03],
+        [wallX, 0.85, boxZ - 0.15],
+        [wallX, 1.15, -21.85],
+        [wallX - 0.01, 1.33, -22.0],
+        gland(q, 8.13, 1.36, -22.1, "z", 1, D),
+      ],
+      D,
+      color,
+      0.06,
+    );
+
+    for (const [y, z] of [
+      [0.62, boxZ - 0.06],
+      [1.05, -21.78],
+    ]) {
+      q.box(wallX - 0.034, y, z, 0.012, 0.03, 0.09, GUNMETAL);
+    }
+
+    // The live lead to the puddle by the door is plugged into the generator's
+    // third socket (ElectricPuddleView draws it from this plug's foot on).
+    plug(q, main.sockets[2], [-1, 0], 0.032, 12);
     map.createFitting("fittings-grid-dock", F, q.elements, []);
   }
 
   // ----------------------------------------------- power room furnishing
-  furnishPowerRoom(map, F, main);
+  furnishPowerRoom(map, F);
   furnishPowerRoomWiring(map, F);
-  furnishPowerRoomMoreWiring(map, F);
   furnishOpenSwitchgear(map, F);
 
   // ---------------------------------------------------- roof generator
@@ -1364,17 +1423,12 @@ export function furnishPowerGrid(map: MapBuilder, floorY: number): void {
 /**
  * The power room's own equipment, around the generator: the main distribution
  * cabinet (it takes the place of the third switchgear cabinet, against the
- * north wall, 1.8 m from the generator's front corner), fed from the
- * generator's third socket by a short red cable into its gland plate, with a
- * conduit from its top across to the switchgear row; a fire extinguisher by
- * the south door, a faded hazard sign by the east door, a work lamp on the
- * north wall over the generator's controls and a caged pendant light.
+ * north wall, 1.8 m from the generator's front corner; its supply comes down
+ * from the tray above, see `furnishPowerRoomWiring`), a fire extinguisher by
+ * the south door, a work lamp on the north wall over the generator's controls
+ * and a bare hanging bulb.
  */
-function furnishPowerRoom(
-  map: MapBuilder,
-  F: number,
-  main: GeneratorParts,
-): void {
+function furnishPowerRoom(map: MapBuilder, F: number): void {
   const p = new Pieces();
   const X0 = 2.8;
   const X1 = 4.0;
@@ -1440,8 +1494,9 @@ function furnishPowerRoom(
   p.box(X0 + 0.2, 1.88, zf + 0.012, 0.22, 0.18, 0.01, FADED_YELLOW);
   p.box(X0 + 0.2, 1.8, zf + 0.02, 0.1, 0.1, 0.008, BLACK, 0, 0, Math.PI / 4);
 
-  // The gland plate along the bottom: three glands, the right-hand one with
-  // the red feed cable plugged into it, the others capped.
+  // The gland plate along the bottom: three glands, two with the cables out to
+  // the switchgear (see `furnishPowerRoomWiring`), the right-hand one with the
+  // live lead out to the puddle by the door (see ElectricPuddleView).
   p.box(cx, 0.05, zf + 0.015, 1.0, 0.24, 0.03, GUNMETAL);
 
   for (const gx of [3.2, 3.4, 3.6]) {
@@ -1449,44 +1504,7 @@ function furnishPowerRoom(
     p.chunk(gx - 0.05, 0.19, zf + 0.04, 0.03, STEEL_BARE);
   }
 
-  // The feed cable: the generator's third socket, across the floor in a
-  // loose line, up into the right-hand gland.
-  const s3 = main.sockets[2];
-
-  run(
-    p,
-    [
-      [s3.x - 0.22, s3.z],
-      [5.2, -22.55],
-      [4.65, -22.75],
-      [4.1, -22.7],
-      [3.75, -22.95],
-      [3.6, zf + 0.12 + 0.22],
-    ],
-    0.055,
-    0,
-    2,
-  );
-  plug(p, { x: 3.6, z: zf + 0.12 }, [0, 1], 0.055, 2);
-  plug(p, s3, [-1, 0], 0.055, 2);
-
-  // A conduit from the cabinet's top up the wall and across to the switchgear
-  // row, with clamps and a junction box at the far end.
-  const cz = zBack + 0.1;
-
-  p.post(3.4, 2.16, cz, 0.9, 0.06, GUNMETAL);
-  p.bar((3.4 + 0.5) / 2, 3.06, cz, 3.4 - 0.5, 0.06, GUNMETAL);
-  p.chunk(3.4, 3.03, cz, 0.08, STEEL_BARE);
-
-  for (const x of [3.0, 2.2, 1.4]) {
-    p.box(x, 2.99, cz, 0.05, 0.14, 0.04, MAST_WORN);
-  }
-
-  p.box(0.5, 2.9, cz, 0.22, 0.22, 0.14, CHARCOAL);
-  p.box(0.5, 3.12, cz, 0.25, 0.025, 0.17, GUNMETAL);
-  p.box(0.3, 2.98, cz + 0.07, 0.06, 0.05, 0.01, FADED_YELLOW);
-
-  // ----------------------------------------- the entrance and the east door
+  // ------------------------------------------------------- the entrance
   // A fire extinguisher by the south door, on a wall bracket and strap.
   const ex = 4.75;
   const ez = -17.4;
@@ -1496,10 +1514,6 @@ function furnishPowerRoom(
   p.post(ex, 1.3, ez - 0.07, 0.08, 0.06, STEEL_BARE);
   p.box(ex, 1.1, ez - 0.07, 0.17, 0.045, 0.17, GUNMETAL);
   p.box(ex + 0.06, 1.32, ez - 0.07, 0.1, 0.03, 0.03, BLACK);
-
-  // An electrical hazard sign by the east door: a faded diamond.
-  p.box(6.66, 1.36, -18.75, 0.015, 0.28, 0.28, FADED_YELLOW, 0, 0, Math.PI / 4);
-  p.box(6.65, 1.4, -18.75, 0.012, 0.1, 0.1, BLACK, 0, 0, Math.PI / 4);
 
   // ---------------------------------------------------------------- lights
   // A caged work lamp on the north wall over the generator's controls.
@@ -1574,423 +1588,967 @@ function wire3(
   }
 }
 
+/** A point in a room: x, height over its floor, z. */
+type P3 = readonly [number, number, number];
+
+/** Bare copper, where a cable's sheath is cut or torn. */
+const COPPER = 0x9a6438;
+/** A cable tray's steel, dull and dusty; its rungs a little darker. */
+const TRAY = 0x5d646d;
+const TRAY_DARK = 0x474d55;
+
 /**
- * More wiring in the power room, coming in from here and there: a ceiling
- * bundle across the room with cables dropping to the generator, the two
- * switchgear cabinets and the main cabinet; junction boxes on the south wall
- * either side of the door with conduits up to the ceiling bundle and cables
- * snaking across the floor; a conduit run along the east wall to a junction
- * box; and a plate in the west wall (from the Junk Room) with cables out of
- * it. Drawn only, and kept off the middle of the floor.
+ * A cable through points in space as one smooth curve (a Catmull-Rom spline
+ * cut into short straight lengths), so it bends the way it is led instead of
+ * turning at hard elbows like a pipe.
  */
-function furnishPowerRoomMoreWiring(map: MapBuilder, F: number): void {
-  const p = new Pieces();
-  const SIGNAL = 0x1b1d21;
-  const ceilingY = 3.74;
-  const southWall = -17.32;
-  const eastWall = 6.64;
-  const rnd = lcg(5151);
-  const jitter = (n: number): number => (rnd() - 0.5) * n;
+function cable3(
+  p: Pieces,
+  points: readonly P3[],
+  d: number,
+  color: number,
+  step = 0.12,
+): void {
+  const pts = [points[0], ...points, points[points.length - 1]];
+  const out: P3[] = [points[0]];
 
-  // Where the floor cables go in: each ends rising into the foot of what it
-  // feeds (the west switchgear's base, front face z -23.0, 0.25 m high; the
-  // generator's west face, x 5.8, and its north end, z -22.0), never loose.
-  const SWITCH_A_INLETS: Array<[number, number, number]> = [
-    [0.78, 0.12, -22.99],
-    [0.98, 0.12, -22.99],
-    [1.18, 0.12, -22.99],
-  ];
-  const PLATE_INLETS: Array<[number, number, number]> = [
-    [0.48, 0.08, -22.99],
-    [0.56, 0.16, -22.99],
-    [0.64, 0.08, -22.99],
-    [1.36, 0.16, -22.99],
-  ];
-  const GENERATOR_INLETS: Array<[number, number, number]> = [
-    [5.79, 0.14, -22.25],
-    [5.79, 0.14, -22.5],
-    [5.79, 0.14, -22.75],
-    [5.79, 0.14, -23.0],
-  ];
-  const GENERATOR_END_INLETS: Array<[number, number, number]> = [
-    [6.05, 0.14, -21.99],
-    [6.25, 0.14, -21.99],
-    [6.45, 0.14, -21.99],
-  ];
+  for (let i = 1; i < pts.length - 2; i++) {
+    const [p0, p1, p2, p3] = [pts[i - 1], pts[i], pts[i + 1], pts[i + 2]];
+    const span = Math.hypot(p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]);
+    const n = Math.max(1, Math.ceil(span / step));
 
-  /**
-   * A cable down a wall (`wall`, ending just over the floor), then over the
-   * floor in a gentle wander to just in front of `inlet`, and up into it.
-   */
-  const feed = (
-    wall: Array<[number, number, number]>,
-    inlet: [number, number, number],
-    color: number,
-  ): void => {
-    const [fx, , fz] = wall[wall.length - 1];
-    const [ix, iy, iz] = inlet;
-    // The approach: 0.25 m straight out from the inlet's face.
-    const out: [number, number] =
-      Math.abs(iz + 22.99) < 0.01 || Math.abs(iz + 21.99) < 0.01
-        ? [ix, iz + 0.25]
-        : [ix - 0.25, iz];
-    const mid: [number, number] = [
-      (fx + out[0]) / 2 + jitter(0.4),
-      (fz + out[1]) / 2 + jitter(0.4),
-    ];
+    for (let k = 1; k <= n; k++) {
+      const t = k / n;
+      const t2 = t * t;
+      const t3 = t2 * t;
+      const at = (j: number): number =>
+        0.5 *
+        (2 * p1[j] +
+          (-p0[j] + p2[j]) * t +
+          (2 * p0[j] - 5 * p1[j] + 4 * p2[j] - p3[j]) * t2 +
+          (-p0[j] + 3 * p1[j] - 3 * p2[j] + p3[j]) * t3);
 
-    wire3(
-      p,
-      [
-        ...wall,
-        [fx, 0.03, fz],
-        [mid[0], 0.03, mid[1]],
-        [out[0], 0.03, out[1]],
-        [ix + (out[0] - ix) * 0.3, iy, iz + (out[1] - iz) * 0.3],
-        [ix, iy, iz],
-      ],
-      0.04,
-      color,
-    );
-  };
-
-  // A junction box on a wall, small and dark, with a lid screw and a label.
-  const box = (
-    x: number,
-    y: number,
-    z: number,
-    facing: "n" | "e" | "w",
-  ): void => {
-    if (facing === "e") {
-      p.box(x, y, z, 0.12, 0.3, 0.34, CHARCOAL);
-      p.box(x - 0.07, y + 0.04, z, 0.02, 0.22, 0.26, GUNMETAL);
-    } else if (facing === "w") {
-      p.box(x, y, z, 0.12, 0.3, 0.34, CHARCOAL);
-      p.box(x + 0.07, y + 0.04, z, 0.02, 0.22, 0.26, GUNMETAL);
-    } else {
-      // On the south wall, its lid toward the room (north, -z).
-      p.box(x, y, z, 0.34, 0.3, 0.12, CHARCOAL);
-      p.box(x, y + 0.04, z - 0.07, 0.26, 0.22, 0.02, GUNMETAL);
-    }
-  };
-
-  // ------------------------------------------------ the ceiling bundle
-  // A steel conduit and three cables along the ceiling, west to east, with
-  // clamps; the supply for everything below.
-  // (Clear of the wooden slab's opening, which ends at z -21.675.)
-  const bundleZ = -21.95;
-
-  p.bar(3.0, ceilingY, bundleZ, 8.0, 0.05, MAST_WORN);
-
-  for (const [dz, d, color] of [
-    [-0.07, 0.04, CABLES[0]],
-    [0.06, 0.04, SIGNAL],
-    [0.0, 0.035, CABLES[2]],
-  ] as const) {
-    p.cable(3.0, ceilingY - 0.05, bundleZ + dz, 8.0, d, color);
-  }
-
-  for (let x = -0.6; x < 6.8; x += 1.0) {
-    p.box(x, ceilingY - 0.09, bundleZ, 0.05, 0.14, 0.12, GUNMETAL);
-  }
-
-  // Drops from the bundle: to the generator's top, to each switchgear
-  // cabinet's top and to the main cabinet's, two cables each, sagging.
-  const drops: Array<[number, number, number, number, number]> = [
-    // [x on the bundle, x at the equipment, z at the equipment, top of it, spread]
-    // (The generator's top is a metre up here: its two leads end on terminals
-    // fixed to it, not in the air over it.)
-    [5.8, 6.2, -23.0, 1.02, 0.06],
-    [6.2, 6.3, -22.7, 1.02, -0.06],
-    [1.1, 1.0, -23.2, 2.03, 0.05],
-    [1.5, 1.4, -23.1, 2.03, -0.05],
-    [2.3, 2.2, -23.2, 2.03, 0.05],
-    [3.0, 3.3, -23.3, 2.17, 0.05],
-  ];
-
-  // A terminal block where each lead meets the generator's top.
-  for (const [tx, tz] of [
-    [6.2, -23.0],
-    [6.3, -22.7],
-  ] as const) {
-    p.box(tx, 1.0, tz, 0.14, 0.06, 0.14, GUNMETAL);
-    p.post(tx - 0.03, 1.06, tz, 0.04, 0.025, STEEL_BARE);
-    p.post(tx + 0.03, 1.06, tz, 0.04, 0.025, STEEL_BARE);
-  }
-
-  drops.forEach(([bx, ex, ez, top, spread], n) => {
-    const color = n % 2 ? CABLES[1] : SIGNAL;
-
-    wire3(
-      p,
-      [
-        [bx, ceilingY - 0.05, bundleZ + spread],
-        [
-          bx + (ex - bx) * 0.15 + jitter(0.08),
-          ceilingY - 0.5,
-          bundleZ + (ez - bundleZ) * 0.2,
-        ],
-        [
-          bx + (ex - bx) * 0.55 + jitter(0.08),
-          (ceilingY + top) / 2,
-          bundleZ + (ez - bundleZ) * 0.6,
-        ],
-        [ex + jitter(0.05), top + 0.3, ez + (bundleZ - ez) * 0.1],
-        [ex, top - 0.02, ez],
-      ],
-      0.04,
-      color,
-    );
-  });
-
-  // ------------------------------------------- the south wall, both sides of the door
-  for (const [bx, by, count] of [
-    [0.3, 1.55, 3],
-    [5.2, 1.6, 4],
-  ] as const) {
-    box(bx, by, southWall - 0.06, "n");
-
-    // Conduit up the wall to the ceiling, then a cable along the ceiling to the bundle.
-    p.cableUp(
-      bx - 0.08,
-      by + 0.3,
-      southWall - 0.04,
-      ceilingY - by - 0.3,
-      0.045,
-      MAST_WORN,
-    );
-    p.cable(
-      bx - 0.08,
-      ceilingY,
-      (southWall + bundleZ) / 2,
-      southWall - bundleZ - 0.2,
-      0.04,
-      SIGNAL,
-      Math.PI / 2,
-    );
-    p.cable(
-      bx - 0.03,
-      ceilingY - 0.02,
-      (southWall + bundleZ) / 2,
-      southWall - bundleZ - 0.2,
-      0.035,
-      CABLES[0],
-      Math.PI / 2,
-    );
-
-    // Cables out of the bottom of the box, down the wall and onto the floor,
-    // then over the floor into the equipment the box feeds (see `feed`).
-    for (let k = 0; k < count; k++) {
-      const x = bx - 0.12 + k * 0.08;
-      const target = (bx < 3 ? SWITCH_A_INLETS : GENERATOR_INLETS)[k];
-
-      feed(
-        [
-          [x, by - 0.03, southWall - 0.08],
-          [x + jitter(0.1), by - 0.5, southWall - 0.1],
-          [x + jitter(0.1), 0.1, southWall - 0.25],
-        ],
-        target,
-        k % 2 ? SIGNAL : CABLES[k % 4],
-      );
+      out.push([at(0), at(1), at(2)]);
     }
   }
 
-  // ------------------------------------------------ the east wall
-  // A conduit along it at 2.4 m, a junction box, and cables down the wall and
-  // over the floor into the generator's north end.
-  p.bar(eastWall, 2.4, -20.4, 6.2, 0.05, MAST_WORN, Math.PI / 2);
+  wire3(p, out, d, color);
+}
 
-  for (const z of [-23.0, -21.4, -19.8, -18.2]) {
-    p.box(eastWall, 2.34, z, 0.05, 0.12, 0.08, GUNMETAL);
+/** A cable hanging slack between two points, `sag` under the straight line at its middle. */
+function droop(
+  p: Pieces,
+  a: P3,
+  b: P3,
+  sag: number,
+  d: number,
+  color: number,
+): void {
+  const span = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+  const n = Math.max(6, Math.ceil(span / 0.1));
+  const pts: P3[] = [];
+
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+
+    pts.push([
+      a[0] + (b[0] - a[0]) * t,
+      a[1] + (b[1] - a[1]) * t - 4 * sag * t * (1 - t),
+      a[2] + (b[2] - a[2]) * t,
+    ]);
   }
 
-  box(eastWall - 0.06, 1.3, -19.6, "e");
-  p.cableUp(eastWall - 0.02, 1.6, -19.6, 0.8, 0.045, MAST_WORN);
-
-  for (let k = 0; k < 3; k++) {
-    const z = -19.6 - 0.1 + k * 0.1;
-
-    feed(
-      [
-        [eastWall - 0.06, 1.3 + 0.03, z],
-        [eastWall - 0.12 + jitter(0.04), 0.8, z],
-        [eastWall - 0.2, 0.1, z + 0.05],
-      ],
-      GENERATOR_END_INLETS[k],
-      k === 1 ? SIGNAL : CABLES[k],
-    );
-  }
-
-  // ----------------------------------- the west wall: a plate from the Junk Room
-  // Its cables go down the wall and over the floor into the west switchgear's base.
-  p.box(-0.95, 0.9, -22.2, 0.05, 0.4, 0.45, GUNMETAL);
-
-  for (let k = 0; k < 4; k++) {
-    const z = -22.4 + k * 0.12;
-
-    feed(
-      [
-        [-0.92, 1.0 + (k % 2) * 0.1, z],
-        [-0.85, 0.5, z],
-        [-0.7, 0.1, z + 0.1],
-      ],
-      PLATE_INLETS[k],
-      k % 2 ? SIGNAL : CABLES[k % 4],
-    );
-  }
-
-  map.createFitting("fittings-power-room-more-wiring", F, p.elements, []);
+  wire3(p, pts, d, color);
 }
 
 /**
- * More of the power room's wiring: a ladder-type cable tray along the north
- * wall (over the switchgear row) carrying a bundle of red and black cables
- * from the breaker panel on the west wall to the main cabinet's top; two red
- * cables fanned across the floor in front of the switchgear from the main
- * cabinet's glands into the switchgear's bases; a short cable up to the work
- * lamp; the pendant lamp's supply along the ceiling and down to the conduit;
- * clamps, a wall junction box and a spare loop. Drawn only.
+ * A cable gland where a cable enters a box: a short threaded body standing out
+ * of the box's face and a hex nut against the face. (x, y, z) is on the face;
+ * the gland points along `axis`, out of the box toward `dir`. Returns its tip,
+ * where the cable starts.
  */
-function furnishPowerRoomWiring(map: MapBuilder, F: number): void {
-  const p = new Pieces();
-  const SIGNAL = 0x1b1d21;
-  const zWall = -23.7;
-  const zf = -23.1;
+function gland(
+  p: Pieces,
+  x: number,
+  y: number,
+  z: number,
+  axis: "x" | "y" | "z",
+  dir: 1 | -1,
+  d: number,
+): P3 {
+  const s = d + 0.02;
+  const L = 0.035;
+  const nut = s * 1.25;
 
-  // --------------------------------------------------- the cable tray
-  // Two side rails and rungs, 2.5 m up, on brackets to the wall, from just
-  // inside the west wall to the main cabinet.
-  const trayY = 2.5;
-  const x0 = -0.75;
-  const x1 = 2.85;
+  if (axis === "y") {
+    p.post(x, dir > 0 ? y : y - L, z, L, s, GUNMETAL);
+    p.box(x, dir > 0 ? y : y - 0.014, z, nut, 0.014, nut, MAST_WORN, Math.PI / 6);
 
-  p.bar((x0 + x1) / 2, trayY + 0.03, zWall + 0.08, x1 - x0, 0.045, MAST_WORN);
-  p.bar((x0 + x1) / 2, trayY + 0.03, zWall + 0.34, x1 - x0, 0.045, MAST_WORN);
-
-  for (let x = x0 + 0.2; x < x1; x += 0.35) {
-    p.box(x, trayY, zWall + 0.21, 0.04, 0.025, 0.3, MAST);
+    return [x, y + dir * L, z];
   }
 
-  for (const x of [-0.5, 0.7, 1.9, 2.7]) {
-    p.box(x, trayY - 0.28, zWall + 0.005, 0.05, 0.3, 0.08, GUNMETAL);
-    p.box(x, trayY - 0.03, zWall + 0.05, 0.05, 0.04, 0.3, GUNMETAL);
+  if (axis === "x") {
+    p.bar(x + (dir * L) / 2, y, z, L, s, GUNMETAL);
+    p.box(x + dir * 0.007, y - nut / 2, z, 0.014, nut, nut, MAST_WORN);
+
+    return [x + dir * L, y, z];
   }
 
-  // The bundle in the tray: two red and one black, each wandering a little.
-  const rnd = lcg(31337);
+  p.bar(x, y, z + (dir * L) / 2, L, s, GUNMETAL, Math.PI / 2);
+  p.box(x, y - nut / 2, z + dir * 0.007, nut, nut, 0.014, MAST_WORN);
 
-  for (const [dz, d, color] of [
-    [0.13, 0.05, CABLES[0]],
-    [0.2, 0.045, SIGNAL],
-    [0.29, 0.05, CABLES[2]],
-  ] as const) {
-    let x = x0;
+  return [x, y, z + dir * L];
+}
 
-    while (x < x1 - 0.02) {
-      const step = Math.min(0.3 + rnd() * 0.15, x1 - x);
+/**
+ * A small faded hazard label, a dark diamond on yellow, centred at (x, y, z)
+ * on a face whose normal is along `axis` toward `dir`.
+ */
+function hazardTag(
+  p: Pieces,
+  x: number,
+  y: number,
+  z: number,
+  axis: "x" | "z",
+  dir: 1 | -1,
+  size = 0.07,
+): void {
+  const k = size * 0.42;
 
-      p.cable(
-        x + step / 2,
-        trayY + 0.055,
-        zWall + dz + (rnd() - 0.5) * 0.03,
-        step + d * 0.9,
-        d,
-        color,
-      );
-      x += step;
-    }
+  if (axis === "z") {
+    p.box(x, y - size / 2, z + dir * 0.003, size, size, 0.006, FADED_YELLOW);
+    p.box(x, y - k / 2, z + dir * 0.007, k, k, 0.004, BLACK, 0, Math.PI / 4);
+  } else {
+    p.box(x + dir * 0.003, y - size / 2, z, 0.006, size, size, FADED_YELLOW);
+    p.box(x + dir * 0.007, y - k / 2, z, 0.004, k, k, BLACK, 0, 0, Math.PI / 4);
+  }
+}
+
+/**
+ * A steel ladder cable tray: two lipped side rails and rungs every 0.3 m, the
+ * rungs' tops at `y`. Along x (centred on z = `at`) or along z (on x = `at`).
+ */
+function ladderTray(
+  p: Pieces,
+  along: "x" | "z",
+  from: number,
+  to: number,
+  y: number,
+  at: number,
+  width = 0.3,
+): void {
+  const lo = Math.min(from, to);
+  const len = Math.abs(to - from);
+  const put = (
+    u: number,
+    v: number,
+    bottom: number,
+    su: number,
+    sh: number,
+    sv: number,
+    color: number,
+  ): void =>
+    along === "x"
+      ? p.box(u, bottom, v, su, sh, sv, color)
+      : p.box(v, bottom, u, sv, sh, su, color);
+
+  for (const side of [-1, 1]) {
+    const v = at + (side * width) / 2;
+
+    // The rail's web, its bottom flange and its top lip, both turned in.
+    put(lo + len / 2, v, y - 0.025, len, 0.09, 0.012, TRAY);
+    put(lo + len / 2, v - side * 0.012, y - 0.025, len, 0.01, 0.026, TRAY);
+    put(lo + len / 2, v - side * 0.009, y + 0.055, len, 0.01, 0.02, TRAY);
   }
 
-  // Straps over the bundle.
-  for (const x of [0.2, 1.3, 2.4]) {
-    p.box(x, trayY + 0.02, zWall + 0.21, 0.03, 0.09, 0.3, GRIME);
-  }
+  const n = Math.max(1, Math.round((len - 0.1) / 0.3));
 
-  // West end: down to the breaker panel's top (its top is 2.3 m up).
-  // (The panel is on the west wall, x -1.0 to -0.86, z -23.0 to -22.2: each
-  // cable drops out of the tray, runs along the wall over to it and down into
-  // its top, not into the air beside it.)
-  for (const [x, z, d, color, pz] of [
-    [-0.8, zWall + 0.13, 0.05, CABLES[0], -22.92],
-    [-0.8, zWall + 0.29, 0.05, CABLES[2], -22.8],
-    [-0.72, zWall + 0.2, 0.045, SIGNAL, -22.86],
-  ] as const) {
+  for (let i = 0; i <= n; i++) {
+    put(lo + 0.05 + ((len - 0.1) * i) / n, at, y - 0.015, 0.035, 0.015, width - 0.01, TRAY_DARK);
+  }
+}
+
+/** A cut cable's end: three cores out of the sheath, two with bare copper splayed. */
+function cutEnd(p: Pieces, x: number, y: number, z: number, seed: number): void {
+  const r = lcg(seed);
+  const cores = [0x5a2a1c, 0x1b1d21, 0x3a4458];
+
+  cores.forEach((color, i) => {
+    const a = (i / 3) * Math.PI * 2 + r();
+    const len = 0.035 + r() * 0.03;
+    const ex = x + Math.cos(a) * 0.012;
+    const ez = z + Math.sin(a) * 0.012;
+
     wire3(
       p,
       [
-        [x, 2.52, z],
-        [x, 2.42, z + 0.06],
-        [-0.93, 2.42, pz - 0.12],
-        [-0.93, 2.28, pz],
+        [x + Math.cos(a) * 0.004, y + 0.01, z + Math.sin(a) * 0.004],
+        [ex, y - len, ez],
+      ],
+      0.008,
+      color,
+    );
+
+    if (i !== 1) {
+      wire3(
+        p,
+        [
+          [ex, y - len, ez],
+          [ex + Math.cos(a) * 0.01, y - len - 0.018, ez + Math.sin(a) * 0.01],
+        ],
+        0.004,
+        COPPER,
+      );
+    }
+  });
+}
+
+/**
+ * Wear on a floor cable where it lies in the water (`curve` is its drawn
+ * line, `d` its thickness): an old repair wrapped in black tape at `tape`,
+ * and a split in the sheath at `split` with two copper conductors showing.
+ */
+function trunkDamage(
+  p: Pieces,
+  curve: XZ[],
+  tape: XZ,
+  split: XZ,
+  d: number,
+): void {
+  /** The drawn point nearest `at`, and the cable's heading there. */
+  const near = (at: XZ): [XZ, number] => {
+    let best = 1;
+
+    curve.forEach(([x, z], i) => {
+      const [bx, bz] = curve[best];
+
+      if (
+        i > 0 &&
+        Math.hypot(x - at[0], z - at[1]) < Math.hypot(bx - at[0], bz - at[1])
+      ) {
+        best = i;
+      }
+    });
+
+    const [a, b] = [curve[best - 1], curve[best]];
+
+    return [b, Math.atan2(-(b[1] - a[1]), b[0] - a[0])];
+  };
+
+  const [t, tYaw] = near(tape);
+
+  p.cable(t[0], d / 2 + 0.004, t[1], 0.16, d + 0.012, 0x111214, tYaw);
+
+  const [s, sYaw] = near(split);
+
+  for (const off of [-0.008, 0.008]) {
+    p.cable(
+      s[0] + Math.sin(sYaw) * off,
+      d + 0.002,
+      s[1] + Math.cos(sYaw) * off,
+      0.07,
+      0.009,
+      COPPER,
+      sYaw,
+    );
+  }
+}
+
+/**
+ * The power room's wiring, as one installation patched over the years:
+ *   - the generator's output: a terminal box on the alternator, two heavy
+ *     feeders and a control cable down its back, over the floor behind it and
+ *     up a cable ladder in the north-east corner into a ladder tray along the
+ *     north wall, which carries them to a gland box on the main panel. From
+ *     that box smaller feeders go back up into the tray and drop to the two
+ *     switchgear cabinets and the breaker panel; a thin one runs to the work
+ *     lamp, and the hanging bulb's supply comes down the wall into it too;
+ *   - a distribution box on the east wall, fed over the floor from the
+ *     generator's south end, with a riser up the wall into a ladder tray hung
+ *     from the ceiling on rods. From it, branches along the ceiling to the two
+ *     junction boxes on the south wall (the west one feeds the lamps' cabinet,
+ *     the east one hangs open, dead, its wires cut), a run on through the west
+ *     wall to the Junk Room, a loop slipped out of the tray where its tie gave
+ *     way, and an old cable cut off and left hanging over the side;
+ *   - short floor cables close to the equipment: from the main panel's glands
+ *     to the switchgear bases, and the Junk Room's leads through the west wall
+ *     into the transformer cabinet.
+ * Mostly black and charcoal rubber, a few in old muted red. Drawn only:
+ * nothing here blocks a player or a shot.
+ */
+function furnishPowerRoomWiring(map: MapBuilder, F: number): void {
+  const p = new Pieces();
+  const rnd = lcg(5151);
+  const jit = (n: number): number => (rnd() - 0.5) * n;
+
+  // The room's inside faces.
+  const NORTH = -23.7;
+  const SOUTH = -17.3;
+  const EAST = 8.2;
+  const WEST = -1.0;
+  const CEILING = 3.8;
+
+  const BLACK_A = 0x1b1d21;
+  const BLACK_B = 0x24272c;
+  const CHAR = 0x2f3237;
+  const GREY = 0x3e4147;
+  const RED_A = 0x4f1e19;
+  const RED_B = 0x4c1f1a;
+  const PORCELAIN = 0x8f8b7e;
+
+  // ------------------------------------------ the generator's terminal box
+  // On the alternator's top (x 5.9 to 6.6, z -22.66 to -22.02, 0.57 up),
+  // clear of the exhaust; its leads leave through glands in its east side.
+  const tb = { x: 6.4, y: 0.57, z: -22.45 };
+
+  p.box(tb.x, tb.y, tb.z, 0.28, 0.19, 0.3, CHARCOAL);
+  p.box(tb.x, tb.y + 0.19, tb.z, 0.3, 0.02, 0.32, GUNMETAL);
+
+  for (const [dx, dz] of [
+    [-0.12, -0.13],
+    [0.12, -0.13],
+    [-0.12, 0.13],
+    [0.12, 0.13],
+  ] as const) {
+    p.chunk(tb.x + dx, tb.y + 0.205, tb.z + dz, 0.022, STEEL_BARE);
+  }
+
+  hazardTag(p, tb.x - 0.14, tb.y + 0.12, tb.z, "x", -1, 0.06);
+
+  // ------------------------------------- the riser in the north-east corner
+  // A cable ladder on the north wall between the generator's back (x 6.7)
+  // and the east wall, from just over the floor up to the north wall tray.
+  const RX0 = 6.8;
+  const RX1 = 7.05;
+
+  for (const x of [RX0, RX1]) {
+    p.box(x, 0.15, NORTH + 0.03, 0.012, 2.47, 0.06, TRAY);
+  }
+
+  for (let y = 0.3; y < 2.5; y += 0.3) {
+    p.box((RX0 + RX1) / 2, y, NORTH + 0.04, RX1 - RX0, 0.03, 0.02, TRAY_DARK);
+  }
+
+  for (let y = 0.55; y < 2.4; y += 0.6) {
+    p.box((RX0 + RX1) / 2, y, NORTH + 0.105, RX1 - RX0 - 0.02, 0.025, 0.01, GUNMETAL);
+  }
+
+  // ------------------------------------------------- the north wall tray
+  // 2.55 m up, over the switchgear row, the main panel and the work lamp,
+  // on wall brackets, from the riser to short of the west wall (its cables
+  // turn out of its open end to the breaker panel).
+  const TY = 2.55;
+  const TZ = NORTH + 0.21;
+
+  ladderTray(p, "x", -0.55, RX1 + 0.01, TY, TZ);
+
+  for (const x of [-0.4, 0.45, 1.7, 2.75, 3.6, 4.7, 5.85, 6.6]) {
+    // A plate on the wall, an arm under the rungs and a brace under the arm.
+    p.box(x, TY - 0.3, NORTH + 0.008, 0.06, 0.3, 0.016, MAST);
+    p.box(x, TY - 0.05, NORTH + 0.19, 0.04, 0.035, 0.36, MAST);
+    p.box(x, TY - 0.2, NORTH + 0.12, 0.03, 0.03, 0.26, MAST, 0, 0, -0.65);
+  }
+
+  // Ties round the bundle.
+  for (const x of [6.25, 5.15, 4.3, 2.2, 1.0, 0.0]) {
+    p.box(x, TY, TZ, 0.014, 0.05, 0.27, BLACK);
+  }
+
+  // The gland box on the main panel's top (x 2.8 to 4, z -23.7 to -23.1, 2.16
+  // up): the generator's leads come down into its top, the feeders leave by
+  // its west side, the bulb's supply comes in at its east side.
+  const GB = { x: 3.08, z: -23.46 };
+
+  p.box(GB.x, 2.16, GB.z, 0.44, 0.18, 0.24, CHARCOAL);
+  p.box(GB.x, 2.34, GB.z, 0.46, 0.02, 0.26, GUNMETAL);
+  hazardTag(p, GB.x + 0.13, 2.3, GB.z + 0.12, "z", 1, 0.06);
+  p.box(GB.x - 0.07, 2.2, GB.z + 0.121, 0.16, 0.05, 0.006, LABEL);
+
+  // The generator's three leads: out of the terminal box, down its back to the
+  // floor, along behind it to the corner, up the ladder and west in the tray.
+  for (const f of [
+    { d: 0.042, color: BLACK_A, gy: 0.67, gz: -22.53, fx: 6.79, rx: 6.865, lane: -23.58, px: 2.94, pz: -23.52 },
+    { d: 0.042, color: RED_B, gy: 0.67, gz: -22.43, fx: 6.845, rx: 6.93, lane: -23.5, px: 3.06, pz: -23.43 },
+    { d: 0.022, color: GREY, gy: 0.64, gz: -22.34, fx: 6.9, rx: 6.99, lane: -23.42, px: 3.19, pz: -23.38 },
+  ]) {
+    const r = f.d / 2;
+    const rz = NORTH + 0.052 + r;
+    const ty = TY + r + 0.003;
+
+    cable3(
+      p,
+      [
+        gland(p, 6.54, f.gy, f.gz, "x", 1, f.d),
+        [6.64, f.gy - 0.015, f.gz],
+        [f.fx - 0.01, f.gy - 0.2, f.gz - 0.02],
+        [f.fx, 0.12, f.gz - 0.1],
+        [f.fx, r + 0.004, f.gz - 0.3],
+        [f.fx + 0.01, r + 0.004, -23.15],
+        [f.rx, r + 0.03, -23.48],
+        [f.rx, 0.22, rz],
+        [f.rx, 2.25, rz],
+        [f.rx - 0.04, 2.48, rz + 0.02],
+        [f.rx - 0.2, ty, f.lane],
+        [5.9, ty, f.lane + jit(0.03)],
+        [4.9, ty, f.lane + jit(0.03)],
+        [3.9, ty, f.lane + jit(0.02)],
+        [f.px + 0.22, ty, f.lane],
+        [f.px + 0.04, ty - 0.1, (f.lane + f.pz) / 2],
+        [f.px, 2.45, f.pz],
+        gland(p, f.px, 2.34, f.pz, "y", 1, f.d),
+      ],
+      f.d,
+      f.color,
+    );
+  }
+
+  // Feeders out of the gland box's west side, up into the tray and west.
+  const westOut = (gy: number, gz: number, d: number): P3 =>
+    gland(p, GB.x - 0.22, gy, gz, "x", -1, d);
+
+  // To the relay cabinet (x 1.6 to 2.8, its top 2.01 up).
+  {
+    const d = 0.032;
+    const ty = TY + d / 2 + 0.003;
+
+    cable3(
+      p,
+      [
+        westOut(2.29, -23.52, d),
+        [2.76, 2.3, -23.53],
+        [2.68, 2.42, -23.56],
+        [2.6, ty, -23.57],
+        [2.48, ty, -23.57],
+        [2.36, ty - 0.08, -23.55],
+        [2.3, 2.3, -23.5],
+        gland(p, 2.3, 2.01, -23.5, "y", 1, d),
+      ],
+      d,
+      BLACK_B,
+    );
+  }
+
+  // To the transformer cabinet (x 0.4 to 1.6).
+  {
+    const d = 0.032;
+    const ty = TY + d / 2 + 0.003;
+
+    cable3(
+      p,
+      [
+        westOut(2.29, -23.41, d),
+        [2.76, 2.31, -23.42],
+        [2.66, 2.44, -23.46],
+        [2.56, ty, -23.5],
+        [2.0, ty, -23.5 + jit(0.03)],
+        [1.4, ty, -23.49],
+        [1.24, ty - 0.08, -23.47],
+        [1.16, 2.3, -23.45],
+        gland(p, 1.15, 2.01, -23.45, "y", 1, d),
+      ],
+      d,
+      RED_A,
+    );
+  }
+
+  // Two to the breaker panel on the west wall (x -1.0 to -0.86, z -23.0 to
+  // -22.2, its top 2.3 up): out of the tray's end and along the wall to it.
+  for (const [gz, lane, d, color, pz] of [
+    [-23.52, -23.43, 0.03, CHAR, -22.88],
+    [-23.41, -23.37, 0.026, BLACK_A, -22.74],
+  ] as const) {
+    const ty = TY + d / 2 + 0.003;
+
+    cable3(
+      p,
+      [
+        westOut(2.21, gz, d),
+        [2.74, 2.24, gz + 0.01],
+        [2.62, 2.42, (gz + lane) / 2],
+        [2.5, ty, lane],
+        [1.4, ty, lane + jit(0.03)],
+        [0.2, ty, lane + jit(0.03)],
+        [-0.45, ty, lane],
+        [-0.62, ty - 0.02, lane + 0.03],
+        [-0.8, 2.53, -23.3],
+        [-0.93, 2.5, -23.05],
+        [-0.945, 2.47, pz - 0.12],
+        [-0.94, 2.4, pz],
+        gland(p, -0.94, 2.3, pz, "y", 1, d),
       ],
       d,
       color,
     );
   }
-  // ...and the panel's own gland.
-  p.box(-0.82, 2.3, -22.6, 0.1, 0.05, 0.3, GUNMETAL);
 
-  // East end: down over the main cabinet's top, into a gland box.
-  p.box(2.95, 2.16, zWall + 0.25, 0.22, 0.12, 0.24, CHARCOAL);
-  p.cableUp(2.9, 2.28, zWall + 0.13, 0.28, 0.05, CABLES[0]);
-  p.cableUp(2.9, 2.28, zWall + 0.29, 0.28, 0.05, CABLES[2]);
+  // The Junk Room's supply, from the breaker panel: two cables out of the
+  // bush where the Junk Room's conduit comes through the wall (x -1.0 to
+  // -0.95, z -23.68 to -23.58, 2.58 to 2.84 up), along the wall over the two
+  // above and down into the panel's top.
+  for (const [y, d, color, pz] of [
+    [2.68, 0.03, RED_A, -22.56],
+    [2.76, 0.026, BLACK_B, -22.44],
+  ] as const) {
+    const wx = WEST + 0.03 + d / 2;
 
-  // --------------------------------------- fan-out across the floor
-  // Two red cables from the main cabinet's other glands to the switchgear's
-  // bases: loose lines in front of the row, staying clear of the door.
-  const front = -23.0;
-
-  plug(p, { x: 3.4, z: zf + 0.12 }, [0, 1], 0.05, 0);
-  run(
-    p,
-    [
-      [3.4, zf + 0.34],
-      [3.0, -22.6],
-      [2.3, -22.55],
-      [1.5, -22.7],
-      [1.0, front + 0.22],
-    ],
-    0.05,
-    0,
-    1,
-  );
-  plug(p, { x: 1.0, z: front }, [0, 1], 0.05, 1);
-
-  plug(p, { x: 3.2, z: zf + 0.12 }, [0, 1], 0.05, 2);
-  run(
-    p,
-    [
-      [3.2, zf + 0.34],
-      [2.85, -22.82],
-      [2.4, -22.9],
-      [2.2, front + 0.22],
-    ],
-    0.05,
-    0,
-    3,
-  );
-  plug(p, { x: 2.2, z: front }, [0, 1], 0.05, 3);
-
-  // A loop of spare on the longer one, against the north wall's foot.
-  coil(p, 2.3, -22.55, -Math.PI / 2, 0.2, 0.05);
-
-  // --------------------------------------- feeds for the two lamps
-  // The work lamp: a short cable from the cabinet's top right to the lamp.
-  p.cableUp(3.92, 2.16, zWall + 0.1, 0.22, 0.04, SIGNAL);
-  p.cable(4.55, 2.4, zWall + 0.1, 1.28, 0.04, SIGNAL);
-  p.cableUp(5.17, 2.3, zWall + 0.1, 0.1, 0.04, SIGNAL);
-
-  for (const x of [4.2, 4.9]) {
-    p.box(x, 2.34, zWall + 0.04, 0.04, 0.1, 0.04, MAST_WORN);
+    cable3(
+      p,
+      [
+        gland(p, WEST + 0.05, y, -23.6, "x", 1, d),
+        [-0.9, y - 0.02, -23.56],
+        [wx + 0.01, y - 0.05, -23.4],
+        [wx, y - 0.08, -23.0],
+        [wx, y - 0.1, pz - 0.15],
+        [wx + 0.005, 2.45, pz],
+        gland(p, -0.94, 2.3, pz, "y", 1, d),
+      ],
+      d,
+      color,
+    );
   }
 
-  // The supply along the ceiling to the north wall and down to the conduit.
-  // It starts at the edge of the wooden slab's opening (nothing hangs in it).
-  p.cable(3.24, 3.77, -22.65, 2.2, 0.03, SIGNAL, Math.PI / 2);
-  p.cable(3.24, 3.77, -23.55, 0.3, 0.03, SIGNAL, Math.PI / 2);
-  p.cableUp(3.24, 3.08, zWall + 0.1, 0.72, 0.03, SIGNAL);
-  p.box(3.24, 3.72, -22.4, 0.05, 0.06, 0.05, MAST_WORN);
+  // A clip holding the four to the west wall.
+  p.box(WEST + 0.01, 2.44, -23.05, 0.02, 0.3, 0.12, GUNMETAL);
+  p.box(-0.915, 2.485, -23.05, 0.012, 0.03, 0.12, GUNMETAL);
+  p.box(-0.93, 2.585, -23.05, 0.012, 0.11, 0.12, GUNMETAL);
+
+  // The work lamp's supply (its housing x 5.1 to 5.3, 2.0 to 2.24 up): up
+  // from the panel's top into the tray, east, and down into the housing.
+  {
+    const d = 0.018;
+    const ty = TY + d / 2 + 0.003;
+
+    cable3(
+      p,
+      [
+        gland(p, 3.92, 2.16, -23.5, "y", 1, d),
+        [3.92, 2.35, -23.48],
+        [3.93, 2.5, -23.4],
+        [4.02, ty, -23.37],
+        [4.6, ty, -23.37],
+        [5.3, ty, -23.38],
+        [5.42, ty - 0.06, -23.42],
+        [5.42, 2.35, -23.5],
+        [5.38, 2.16, -23.53],
+        gland(p, 5.3, 2.12, -23.53, "x", 1, d),
+      ],
+      d,
+      BLACK_A,
+    );
+  }
+
+  // The hanging bulb's supply: from the edge of the wooden slab's opening
+  // along the ceiling to the north wall, down it behind the tray, into the
+  // gland box's east side.
+  {
+    const d = 0.026;
+
+    cable3(
+      p,
+      [
+        [3.24, 3.775, -21.6],
+        [3.24, 3.775, -23.35],
+        [3.28, 3.74, -23.6],
+        [3.36, 3.5, -23.66],
+        [3.36, 2.45, -23.66],
+        [3.37, 2.28, -23.6],
+        [3.35, 2.25, -23.55],
+        gland(p, GB.x + 0.22, 2.25, -23.53, "x", 1, d),
+      ],
+      d,
+      BLACK_B,
+    );
+
+    for (const z of [-22.3, -23.1]) {
+      p.box(3.24, 3.745, z, 0.05, 0.055, 0.04, MAST_WORN);
+    }
+
+    for (const y of [3.0, 2.7]) {
+      p.box(3.36, y, NORTH + 0.03, 0.05, 0.03, 0.04, MAST_WORN);
+    }
+  }
+
+  // --------------------------------------------- the ceiling tray
+  // Hung from the ceiling on rods, east to west across the room clear of the
+  // wooden slab's opening (z -21.675 to -19.325), from the east wall's riser
+  // into a sleeve through the west wall.
+  const CY = 3.3;
+  const CZ = -22.3;
+
+  ladderTray(p, "x", WEST + 0.03, EAST - 0.1, CY, CZ);
+
+  for (const x of [-0.55, 0.95, 2.35, 3.95, 5.25, 6.75, 7.85]) {
+    // A trapeze hanger: a channel under the rungs on two threaded rods.
+    p.box(x, CY - 0.055, CZ, 0.04, 0.04, 0.42, MAST);
+
+    for (const side of [-1, 1]) {
+      p.post(x, CY - 0.05, CZ + side * 0.19, CEILING - CY + 0.05, 0.012, STEEL_BARE);
+      p.box(x, CEILING - 0.012, CZ + side * 0.19, 0.06, 0.012, 0.06, MAST);
+    }
+  }
+
+  p.box(WEST + 0.03, CY - 0.06, CZ, 0.06, 0.2, 0.38, GUNMETAL);
+
+  for (const x of [7.4, 6.2, 4.95, 2.15, 1.3, -0.2]) {
+    p.box(x, CY, CZ, 0.014, 0.045, 0.27, BLACK);
+  }
+
+  // ------------------------------------------------- the east wall
+  // The distribution box, its lid toward the room, and the cable ladder up
+  // the wall from its top to the ceiling tray.
+  const EB = { x: EAST - 0.07, y: 1.15, z: CZ };
+
+  p.box(EB.x, EB.y, EB.z, 0.14, 0.45, 0.4, CHARCOAL);
+  p.box(EB.x - 0.075, EB.y + 0.03, EB.z, 0.015, 0.39, 0.34, GUNMETAL);
+
+  for (const dz of [-0.15, 0.15]) {
+    for (const dy of [0.06, 0.39]) {
+      p.chunk(EB.x - 0.085, EB.y + dy, EB.z + dz, 0.022, STEEL_BARE);
+    }
+  }
+
+  p.box(EB.x - 0.085, EB.y + 0.19, EB.z + 0.15, 0.02, 0.07, 0.03, STEEL_BARE);
+  hazardTag(p, EB.x - 0.083, EB.y + 0.34, EB.z - 0.06, "x", -1, 0.07);
+  p.box(EB.x - 0.085, EB.y + 0.1, EB.z - 0.04, 0.006, 0.05, 0.18, LABEL);
+
+  for (const z of [CZ - 0.12, CZ + 0.12]) {
+    p.box(EAST - 0.03, EB.y + 0.47, z, 0.06, CY + 0.06 - EB.y - 0.47, 0.012, TRAY);
+  }
+
+  for (let y = EB.y + 0.65; y < CY - 0.1; y += 0.3) {
+    p.box(EAST - 0.04, y, CZ, 0.02, 0.03, 0.24, TRAY_DARK);
+  }
+
+  for (const y of [EB.y + 0.85, EB.y + 1.45]) {
+    p.box(EAST - 0.105, y, CZ, 0.01, 0.025, 0.22, GUNMETAL);
+  }
+
+  // The four cables up the riser and along the ceiling tray.
+  const up = (z: number, d: number, lane: number): P3[] => {
+    const x = EAST - 0.05 - d / 2;
+    const ty = CY + d / 2 + 0.003;
+
+    return [
+      gland(p, x, EB.y + 0.45, z, "y", 1, d),
+      [x, EB.y + 0.7, z],
+      [x, CY - 0.2, z],
+      [x - 0.03, CY - 0.03, z],
+      [EAST - 0.25, ty, lane],
+      [7.0, ty, lane + jit(0.03)],
+      [6.0, ty, lane + jit(0.03)],
+    ];
+  };
+
+  // The main one, on to the Junk Room; a tie has given way, and it has
+  // slipped over the tray's side and hangs in a loop near the slab.
+  {
+    const d = 0.034;
+    const lane = -22.385;
+    const ty = CY + d / 2 + 0.003;
+    const lifted = ty + 0.06;
+
+    cable3(
+      p,
+      [
+        ...up(-22.385, d, lane),
+        [4.6, ty, lane + jit(0.02)],
+        [4.0, ty, lane],
+        [3.88, lifted, -22.3],
+        [3.78, CY + 0.092, -22.14],
+      ],
+      d,
+      BLACK_A,
+    );
+    droop(p, [3.78, CY + 0.092, -22.14], [2.78, CY + 0.092, -22.14], 0.5, d, BLACK_A);
+    cable3(
+      p,
+      [
+        [2.78, CY + 0.092, -22.14],
+        [2.68, lifted, -22.3],
+        [2.56, ty, lane],
+        [1.6, ty, lane + jit(0.02)],
+        [0.4, ty, lane + jit(0.02)],
+        [-0.6, ty, lane],
+        [WEST + 0.02, ty, lane],
+      ],
+      d,
+      BLACK_A,
+    );
+  }
+
+  // A branch off the tray along the ceiling to a south wall junction box:
+  // out over the tray's south side, up to the ceiling, along it (clipped) to
+  // the bend box on the top of the box's conduit.
+  const branch = (from: P3[], x: number, d: number, color: number, lane: number): void => {
+    const ty = CY + d / 2 + 0.003;
+    const y = CEILING - 0.07;
+
+    cable3(
+      p,
+      [
+        ...from,
+        [x + 0.5, ty, lane],
+        [x + 0.38, ty + 0.05, -22.22],
+        [x + 0.3, CY + 0.1, -22.12],
+        [x + 0.2, 3.6, -21.98],
+        [x + 0.08, y - 0.005, -21.75],
+        [x + 0.03, y, -21.3],
+        [x + 0.01, y, -19.6],
+        [x, y, -17.75],
+        [x, y - 0.005, SOUTH - 0.2],
+        gland(p, x, y - 0.005, SOUTH - 0.136, "z", -1, d),
+      ],
+      d,
+      color,
+    );
+
+    // Clips from the ceiling round it.
+    for (let z = -21.2; z < SOUTH - 0.4; z += 0.85) {
+      const cx = x + (z < -21 ? 0.03 : 0.01);
+
+      p.box(cx - d / 2 - 0.008, y - d / 2 - 0.008, z, 0.008, CEILING - y + d / 2 + 0.008, 0.022, GUNMETAL);
+      p.box(cx + d / 2 + 0.008, y - d / 2 - 0.008, z, 0.008, CEILING - y + d / 2 + 0.008, 0.022, GUNMETAL);
+      p.box(cx, y - d / 2 - 0.008, z, d + 0.024, 0.008, 0.022, GUNMETAL);
+    }
+  };
+
+  branch([...up(-22.33, 0.03, -22.32), [3.0, CY + 0.018, -22.32], [1.4, CY + 0.018, -22.31]], 0.22, 0.03, RED_B, -22.32);
+  branch(up(-22.28, 0.024, -22.255), 5.12, 0.024, CHAR, -22.255);
+
+  // An old cable, cut off and abandoned: over the tray's side and hanging,
+  // its end bare.
+  {
+    const d = 0.028;
+    const ty = CY + d / 2 + 0.003;
+
+    cable3(
+      p,
+      [
+        ...up(-22.23, d, -22.2),
+        [4.9, ty, -22.2],
+        [4.47, ty + 0.04, -22.18],
+        [4.37, CY + 0.085, -22.13],
+        [4.3, CY, -22.09],
+        [4.27, 3.05, -22.07],
+        [4.26, 2.75, -22.06],
+        [4.27, 2.52, -22.06],
+      ],
+      d,
+      BLACK_B,
+    );
+    cutEnd(p, 4.27, 2.52, -22.06, 77);
+  }
+
+  // The east box's feeds: down the wall from its bottom, over the floor in a
+  // loose group to the generator's south end (z -22.0), into glands on it.
+  [
+    { gz: -22.42, d: 0.032, color: BLACK_A, gx: 6.45, lane: -21.86 },
+    { gz: -22.3, d: 0.03, color: RED_A, gx: 6.25, lane: -21.8 },
+    { gz: -22.18, d: 0.026, color: CHAR, gx: 6.05, lane: -21.74 },
+  ].forEach((e) => {
+    const r = e.d / 2;
+    const wx = EAST - 0.012 - r;
+
+    cable3(
+      p,
+      [
+        gland(p, EB.x - 0.01, EB.y, e.gz, "y", -1, e.d),
+        [EB.x - 0.012, EB.y - 0.15, e.gz],
+        [wx, 0.7, e.gz + 0.01],
+        [wx, 0.16, e.gz + 0.03],
+        [EAST - 0.14, r + 0.004, e.gz + 0.2],
+        [7.6, r + 0.004, e.lane - 0.05 + jit(0.04)],
+        [7.0, r + 0.004, e.lane + jit(0.04)],
+        [e.gx + 0.18, r + 0.004, e.lane],
+        [e.gx + 0.02, r + 0.004, e.lane - 0.04],
+        [e.gx, 0.07, -21.92],
+        gland(p, e.gx, 0.14, -22.01, "z", 1, e.d),
+      ],
+      e.d,
+      e.color,
+    );
+  });
+
+  for (const y of [0.75, 0.35]) {
+    p.box(EAST - 0.05, y, -22.3, 0.012, 0.025, 0.34, GUNMETAL);
+  }
+
+  warningSign(p, EAST, 1.5, -20.8, "x", -1);
+  warningSign(p, 7.55, 1.55, NORTH, "z", 1);
+
+  // ------------------------------------------------- the south wall
+  // A steel conduit up the wall from a box's top to a bend box at the
+  // ceiling, saddled to the wall, with a coupling.
+  const conduit = (x: number, from: number): void => {
+    p.post(x, from, SOUTH - 0.025, 3.64 - from, 0.034, MAST_WORN);
+
+    for (let y = from + 0.35; y < 3.5; y += 0.6) {
+      p.box(x, y, SOUTH - 0.022, 0.08, 0.024, 0.044, GUNMETAL);
+    }
+
+    p.post(x, from + 0.95, SOUTH - 0.025, 0.05, 0.042, MAST);
+    p.box(x, 3.64, SOUTH - 0.065, 0.12, 0.14, 0.13, CHARCOAL);
+    p.box(x, 3.65, SOUTH - 0.132, 0.1, 0.12, 0.008, GUNMETAL);
+  };
+
+  // West of the door: the lamps' supply. Two cables from its bottom go down
+  // the wall and over the floor into the lamps' cabinet (PowerFeeds: 0.8 to
+  // 1.7 along x, its face toward the door at z -18.85, half a metre high).
+  const SW = { x: 0.3, y: 1.55, z: SOUTH - 0.06 };
+
+  p.box(SW.x, SW.y, SW.z, 0.34, 0.3, 0.12, CHARCOAL);
+  p.box(SW.x, SW.y + 0.03, SW.z - 0.065, 0.3, 0.24, 0.012, GUNMETAL);
+
+  for (const dx of [-0.13, 0.13]) {
+    p.chunk(SW.x + dx, SW.y + 0.26, SW.z - 0.07, 0.02, STEEL_BARE);
+    p.chunk(SW.x + dx, SW.y + 0.04, SW.z - 0.07, 0.02, STEEL_BARE);
+  }
+
+  hazardTag(p, SW.x + 0.07, SW.y + 0.2, SW.z - 0.071, "z", -1, 0.06);
+  conduit(0.22, SW.y + 0.3);
+
+  [
+    [0.24, 0.026, BLACK_B, 0.92],
+    [0.36, 0.022, CHAR, 1.02],
+  ].forEach(([x, d, color, cx], k) => {
+    const r = d / 2;
+    const wz = SOUTH - 0.012 - r;
+
+    cable3(
+      p,
+      [
+        gland(p, x, SW.y, SW.z, "y", -1, d),
+        [x, SW.y - 0.15, SW.z + 0.02],
+        [x + 0.01, 1.0, wz],
+        [x + 0.02, 0.18, wz],
+        [x + 0.06, r + 0.004, SOUTH - 0.13],
+        [x + 0.2 + k * 0.04, r + 0.004, -17.75],
+        [cx - 0.12 + jit(0.06), r + 0.004, -18.25],
+        [cx, r + 0.004, -18.56],
+        [cx, 0.07, -18.74],
+        gland(p, cx, 0.22, -18.85, "z", 1, d),
+      ],
+      d,
+      color,
+    );
+  });
+
+  p.box(0.3, 0.6, SOUTH - 0.045, 0.24, 0.025, 0.012, GUNMETAL);
+
+  // East of the door: an old box, dead, its lid hanging open on one hinge:
+  // the terminal strip, two fuse holders and cut wire tails show.
+  const SE = { x: 5.2, y: 1.6, z: SOUTH - 0.05 };
+
+  p.box(SE.x, SE.y, SE.z, 0.34, 0.3, 0.1, CHARCOAL);
+  p.box(SE.x, SE.y + 0.03, SE.z - 0.051, 0.28, 0.24, 0.004, 0x1f2328);
+  p.box(SE.x, SE.y + 0.17, SE.z - 0.06, 0.25, 0.04, 0.02, PORCELAIN);
+
+  for (let i = 0; i < 5; i++) {
+    p.chunk(SE.x - 0.1 + i * 0.05, SE.y + 0.2, SE.z - 0.07, 0.016, STEEL_BARE);
+  }
+
+  for (const dx of [-0.08, 0.0]) {
+    p.box(SE.x + dx, SE.y + 0.05, SE.z - 0.065, 0.05, 0.08, 0.03, BLACK);
+  }
+
+  p.box(SE.x - 0.19, SE.y - 0.01, SE.z - 0.17, 0.012, 0.26, 0.28, GUNMETAL, 0.35, 0.06);
+  conduit(5.12, SE.y + 0.3);
+
+  for (const [dx, color, len, bare] of [
+    [-0.09, RED_B, 0.2, true],
+    [-0.03, BLACK_A, 0.13, false],
+    [0.05, 0x3a4458, 0.25, true],
+  ] as const) {
+    const x0 = SE.x + dx;
+    const end: P3 = [x0 + 0.02, SE.y + 0.18 - len, SE.z - 0.11];
+
+    cable3(
+      p,
+      [
+        [x0, SE.y + 0.18, SE.z - 0.075],
+        [x0 - 0.01, SE.y + 0.12, SE.z - 0.1],
+        [x0 + 0.01, SE.y + 0.18 - len * 0.7, SE.z - 0.115],
+        end,
+      ],
+      0.012,
+      color,
+      0.04,
+    );
+
+    if (bare) {
+      wire3(p, [end, [end[0] + 0.006, end[1] - 0.02, end[2] - 0.004]], 0.005, COPPER);
+    }
+  }
+
+  warningSign(p, 5.7, 1.5, SOUTH, "z", -1);
+
+  // ------------------------- the Junk Room's leads, through the west wall
+  // Out of a plate on the wall, down it and over the floor into glands on the
+  // transformer cabinet's plinth (its front at z -23.0, 0.25 high).
+  p.box(WEST + 0.025, 0.7, -22.2, 0.05, 0.4, 0.45, GUNMETAL);
+
+  for (const dz of [-0.18, 0.18]) {
+    for (const dy of [0.05, 0.35]) {
+      p.chunk(WEST + 0.055, 0.7 + dy, -22.2 + dz, 0.02, STEEL_BARE);
+    }
+  }
+
+  [
+    [-22.34, BLACK_B, 0.028, 0.5, 0.84],
+    [-22.22, RED_A, 0.026, 0.62, 0.92],
+    [-22.1, CHAR, 0.024, 0.74, 0.84],
+  ].forEach(([z, color, d, ix, gy]) => {
+    const r = d / 2;
+
+    cable3(
+      p,
+      [
+        gland(p, WEST + 0.05, gy, z, "x", 1, d),
+        [WEST + 0.12, gy - 0.03, z],
+        [WEST + 0.16, 0.4, z + 0.02],
+        [WEST + 0.22, r + 0.004, z - 0.1],
+        [-0.2 + jit(0.08), r + 0.004, -22.62 + jit(0.06)],
+        [ix - 0.12, r + 0.004, -22.78],
+        [ix, r + 0.004, -22.8],
+        [ix, 0.06, -22.92],
+        gland(p, ix, 0.12, -23.0, "z", 1, d),
+      ],
+      d,
+      color,
+    );
+  });
+
+  // ----------------------------- the main panel's glands to the switchgear
+  // From two of the three glands on the panel's gland plate (x 3.2 and 3.4,
+  // their ends at z -22.97, 0.135 up), along the foot of the row into glands
+  // on each cabinet's plinth: black to the relay cabinet, red to the
+  // transformer with a loop of spare on the floor.
+  for (const [gx, ix, path, tone] of [
+    [3.4, 1.12, [[3.1, -22.66], [2.5, -22.66], [1.8, -22.7], [1.3, -22.74]], 3],
+    [3.2, 2.26, [[2.8, -22.86], [2.42, -22.84]], 10],
+  ] as const) {
+    const d = 0.032;
+    const r = d / 2;
+    const color = cableColor(tone);
+    const start: XZ = [gx - 0.02, -22.8];
+    const end: XZ = [ix, -22.8];
+
+    cable3(p, [[gx, 0.135, -22.97], [gx, 0.1, -22.9], [start[0], r + 0.004, start[1]]], d, color, 0.04);
+    run(p, [start, ...path, end], d, 0, tone);
+    cable3(
+      p,
+      [
+        [end[0], r + 0.004, end[1]],
+        [ix, 0.06, -22.92],
+        gland(p, ix, 0.12, -23.0, "z", 1, d),
+      ],
+      d,
+      color,
+      0.04,
+    );
+  }
+
+  coil(p, 1.8, -22.7, Math.PI / 2, 0.17, 0.032);
 
   map.createFitting("fittings-power-room-wiring", F, p.elements, []);
 }

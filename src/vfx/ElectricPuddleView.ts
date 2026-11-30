@@ -11,6 +11,9 @@ import { onPuddle, outlineFactor } from "../world/PuddleOutline";
 /** The access marks' id of the Power Room's cutoff lever (see AccessMarks). */
 export const CUTOFF_MARK_ID = "cutoff";
 
+/** The live leads' radius: a rubber extension lead, not a trunk cable. */
+const LEAD_RADIUS = 0.016;
+
 /** A cheap, repeatable 0..1 number from two numbers. */
 function hash(a: number, b: number): number {
   const x = Math.sin(a * 127.1 + b * 311.7) * 43758.5453;
@@ -151,19 +154,51 @@ export class ElectricPuddleView {
       color: 0x9a7a4a,
       roughness: 0.5,
     });
-    // Where the cables come from: the panel (the lever's board) and the generator.
-    const panel = new THREE.Vector3(
-      cutoff?.x ?? puddles[0].x,
-      puddles[0].y + 0.08,
-      (cutoff?.z ?? puddles[0].z - puddles[0].rz) + 0.14,
-    );
-    const generator = new THREE.Vector3(5.6, puddles[0].y + 0.08, -22.2);
-    // The doorway the cables go out through to reach the walkway puddle.
-    const door = new THREE.Vector3(
-      puddles[0].x - 0.4,
-      puddles[0].y + 0.03,
-      -17.1,
-    );
+    // The live leads, each ending bare in the water (an arcs' source), thin
+    // rubber leads lying loose on the floor, led by the points given here:
+    //  - in the room, one out of the main panel's spare gland (the lever's
+    //    board: the gland's end at x 3.6, 0.135 up, z -22.97) and one plugged
+    //    into the generator's third socket (its plug lead rises at x 5.5,
+    //    z -22.22: see PowerGrid), both kept clear of the trunk between them;
+    //  - on the walkway, two down out of the underside of the distribution
+    //    board by the door (x 4.5, z -16.84, 0.4 up), one lying over the
+    //    walkway lead on its way west;
+    //  - any further puddle (the vault's), two from the sockets on the cable
+    //    reel beside the board (its east flange at x 6.72, z -16.45).
+    const R = LEAD_RADIUS;
+    const y0 = puddles[0].y;
+    const v = (x: number, y: number, z: number): THREE.Vector3 =>
+      new THREE.Vector3(x, y0 + y, z);
+    const routes: THREE.Vector3[][][] = [
+      [
+        [
+          v(3.6, 0.135, -22.97),
+          v(3.6, 0.08, -22.88),
+          v(3.63, R, -22.72),
+          v(3.76, R, -22.2),
+          v(3.58, R, -21.3),
+          v(3.28, R, -20.4),
+        ],
+        [v(5.5, R, -22.22), v(5.42, R, -21.85), v(5.4, R, -21.0), v(5.25, R, -20.0)],
+      ],
+      [
+        [
+          v(4.39, 0.4, -16.8),
+          v(4.39, 0.12, -16.79),
+          v(4.36, R, -16.71),
+          v(4.2, 0.044 + R, -16.64),
+          v(4.0, R, -16.6),
+          v(3.0, R, -16.62),
+          v(2.3, R, -16.72),
+        ],
+        [v(4.61, 0.4, -16.8), v(4.61, 0.12, -16.79), v(4.58, R, -16.7)],
+      ],
+    ];
+    const reelLead = (n: number): THREE.Vector3[] => [
+      v(6.76, 0.25, -16.45 + (n === 0 ? -0.06 : 0.06)),
+      v(6.86, 0.1, -16.45 + (n === 0 ? -0.08 : 0.08)),
+      v(7.0, R, -16.42 + (n === 0 ? -0.08 : 0.08)),
+    ];
 
     // A thin flat ring, scaled up as it spreads.
     const rippleGeometry = new THREE.RingGeometry(0.88, 1, 24);
@@ -261,57 +296,50 @@ export class ElectricPuddleView {
           puddle.y + 0.04,
           puddle.z + (n === 0 ? -0.45 : -0.3) * puddle.rz,
         );
-        // The first puddle (in the room) is fed from the panel and the
-        // generator; the one on the walkway from the same two, through the door.
-        const start = n === 0 ? panel : generator;
-        const steps = 8;
-        const way: THREE.Vector3[] = [start.clone()];
-        const through =
-          puddle.z > -17.1
-            ? [door.clone().add(new THREE.Vector3(n * 0.8, 0, 0))]
-            : [];
-        const marks = [start, ...through, at];
+        // The routed leads end at the water's edge as they are; the reel's
+        // long leads to the vault's puddle wander a little on the way.
+        const route = routes[index]?.[n];
+        const way: THREE.Vector3[] = route ? [...route] : reelLead(n);
 
-        for (let m = 1; m < marks.length; m++) {
-          const from = marks[m - 1];
-          const to = marks[m];
+        if (!route) {
+          const from = way[way.length - 1];
+          const steps = Math.max(2, Math.round(from.distanceTo(at) / 1.2));
 
-          for (let i = 1; i <= steps; i++) {
+          for (let i = 1; i < steps; i++) {
             const t = i / steps;
-            // Loose S-curves: a sway across the line that dies at both ends.
-            const sway =
-              Math.sin(t * Math.PI * 2 + n * 2.1 + m) *
-              0.32 *
-              Math.sin(t * Math.PI);
+            const sway = Math.sin(t * Math.PI * 3 + n * 2.1) * 0.12;
 
             way.push(
               new THREE.Vector3(
-                from.x + (to.x - from.x) * t + sway,
-                puddle.y + 0.03 + (m === 1 ? (1 - t) * 0.05 : 0),
-                from.z + (to.z - from.z) * t,
+                from.x + (at.x - from.x) * t,
+                puddle.y + R,
+                from.z + (at.z - from.z) * t + sway,
               ),
             );
           }
         }
 
-        const curve = new THREE.CatmullRomCurve3(way);
+        way.push(new THREE.Vector3(at.x, puddle.y + R, at.z));
+
+        const curve = new THREE.CatmullRomCurve3(way, false, "centripetal");
         const cable = new THREE.Mesh(
-          new THREE.TubeGeometry(curve, 90, 0.028, 8),
+          new THREE.TubeGeometry(
+            curve,
+            Math.max(24, Math.ceil(curve.getLength() / 0.08)),
+            R,
+            8,
+          ),
           cableMaterial,
         );
         const bare = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.013, 0.013, 0.09, 6),
+          new THREE.CylinderGeometry(0.009, 0.009, 0.09, 6),
           bareMaterial,
         );
         const tip = curve.getTangent(1);
 
         bare.rotation.order = "YXZ";
         bare.rotation.set(Math.PI / 2, Math.atan2(tip.x, tip.z), 0);
-        bare.position.set(
-          at.x + tip.x * 0.04,
-          puddle.y + 0.03,
-          at.z + tip.z * 0.04,
-        );
+        bare.position.set(at.x + tip.x * 0.04, puddle.y + R, at.z + tip.z * 0.04);
         this.group.add(cable, bare);
         this.sources.push(at);
         this.owner.push(puddle);

@@ -2154,16 +2154,12 @@ function overhead(map: MapBuilder, F: number): void {
 
   // Steel conduit along the north wall (with clamps) and junction boxes,
   // one of them hanging open.
-  // The run goes on through the wall into the Generator Room, where it meets
-  // the cable tray along its north wall (x -0.75).
+  // The run goes on through the wall into the Generator Room, where it comes
+  // out of a bush in the wall over the breaker panel that feeds it (its two
+  // cables down into the panel are drawn with the room's wiring: PowerGrid).
   p.bar(-7.1, 2.65, -23.62, 12.8, 0.05, STEEL_BARE, 0);
   p.bar(-7.1, 2.78, -23.62, 12.8, 0.035, PIPE, 0);
-
-  // Where it comes out in the Generator Room: a bush in the wall, and a
-  // red and a black cable dropping from the conduit's end onto the tray.
   p.box(-0.98, 2.58, -23.63, 0.06, 0.26, 0.1, CHARCOAL);
-  p.cable(-0.84, 2.63, -23.58, 0.3, 0.04, 0x8a2a24, 0, 0, -0.35);
-  p.cable(-0.84, 2.61, -23.5, 0.3, 0.04, BLACK, 0, 0, -0.3);
 
   // Each bulb's supply: its flex up to the ceiling, along the ceiling to the
   // north wall (a flat cable on clips), and down the wall to the conduit.
