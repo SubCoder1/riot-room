@@ -73,6 +73,16 @@ function haloTexture(): THREE.DataTexture {
   return halo;
 }
 
+/**
+ * Small task lamps, whose lens is their own fixture's (a round hood's mouth,
+ * a little caged face) and not a floodlight head's: its size, and whether it
+ * is round. Their beam leaves that lens, not a floodlight's.
+ */
+const TASK_LENS: Readonly<Record<string, { w: number; h: number; round?: boolean }>> = {
+  "workshop-light-bench": { w: 0.26, h: 0.26, round: true },
+  "light-power-room-work": { w: 0.18, h: 0.2 },
+};
+
 const housing = new THREE.MeshStandardMaterial({
   color: 0x14171b,
   roughness: 0.6,
@@ -184,10 +194,13 @@ export function createFixtureGlow(light: LightDefinition): THREE.Group | null {
   // lens glow sits in that head's recess, the size of its lens, and not out in
   // front of it, where it floated clear of the fixture, off the wall.
   const ownHead = light.id.startsWith("halogen-");
+  const task = TASK_LENS[light.id];
   const lens = new THREE.Mesh(
     // (A mast head's lens fills the front of its housing, a rectangle wider
-    // than it is tall, never a round disc.)
-    new THREE.PlaneGeometry(0.5, 0.34),
+    // than it is tall, never a round disc; a task lamp's is its own size.)
+    task?.round
+      ? new THREE.CircleGeometry(task.w / 2, 24)
+      : new THREE.PlaneGeometry(task?.w ?? 0.5, task?.h ?? 0.34),
     lensMaterial,
   );
 
@@ -230,10 +243,11 @@ export function createFixtureGlow(light: LightDefinition): THREE.Group | null {
   // The cone starts behind the lens, so at the lens it is already as wide as
   // the lens (a rectangle 0.5 x 0.34 m), not a point: the light leaves the
   // whole face. Its width is stretched to the lens's proportions.
-  const back = 0.25 / Math.tan(angle);
+  const halfWidth = (task?.w ?? 0.5) / 2;
+  const back = halfWidth / Math.tan(angle);
 
   geometry.translate(0, 0, -back);
-  geometry.scale(1.45, 1, 1);
+  geometry.scale(task ? task.w / task.h : 1.45, 1, 1);
 
   // (A hanging bulb's rays are as strong as a halogen's.)
   const beamStrength = light.id.startsWith("bulb-")

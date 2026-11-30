@@ -35,6 +35,8 @@ const CARDBOARD = 0x7c694a;
 const GREY_BIN = 0x606873;
 const RUST = 0x7a5b44;
 const OIL = 0x1e2024;
+/** A tool's worn red grip (dull, nothing like the access yellow). */
+const GRIP_RED_CHEST = 0x6a3a30;
 
 export function furnishWorkshop(map: MapBuilder, floorY: number): void {
   const F = floorY;
@@ -206,15 +208,19 @@ export function furnishWorkshop(map: MapBuilder, floorY: number): void {
     p.alongX(hx + 0.65, hx + 0.95, t + 0.012, fz + 0.12, 0.018, STEEL_BARE);
     p.box(hx + 1.15, t, fz - 0.12, 0.11, 0.07, 0.11, ACCENT, 0.3);
 
-    // A mechanical housing (a gearbox) with bolts and a shaft stub, at the east.
+    // A mechanical housing (a gearbox) with a shaft stub, at the east, opened
+    // up: its lid unbolted and leant against the wall behind it, the gear
+    // train showing in the dark of the case (its loose gears and bolts are
+    // laid out beside it: see the workstation's details).
     const gx = benchX1 - 0.4;
 
     p.box(gx, t, fz - 0.1, 0.34, 0.2, 0.26, CHARCOAL);
-    p.box(gx, t + 0.2, fz - 0.1, 0.38, 0.03, 0.3, STEEL);
+    p.box(gx, t + 0.2, fz - 0.1, 0.34, 0.012, 0.26, STEEL);
+    p.box(gx, t + 0.206, fz - 0.1, 0.28, 0.008, 0.2, BLACK);
+    p.post(gx - 0.05, t + 0.205, fz - 0.12, 0.016, 0.13, STEEL_BARE);
+    p.post(gx + 0.07, t + 0.205, fz - 0.07, 0.016, 0.08, STEEL_LIGHT);
+    p.box(gx, t, NORTH + 0.055, 0.38, 0.3, 0.03, STEEL, 0, 0, -0.12);
     p.alongZ(gx - 0.08, t + 0.1, fz - 0.23, fz - 0.4, 0.07, STEEL_BARE);
-    p.chunk(gx + 0.13, t + 0.23, fz - 0.02, 0.04, STEEL_BARE);
-    p.chunk(gx - 0.13, t + 0.23, fz - 0.18, 0.04, STEEL_BARE);
-    p.chunk(gx + 0.13, t + 0.23, fz - 0.18, 0.04, STEEL_BARE);
     p.box(gx + 0.27, t, fz + 0.03, 0.14, 0.012, 0.12, OIL, 0.4);
 
     map.createFitting("fittings-workbench", F, p.elements, [
@@ -278,92 +284,172 @@ export function furnishWorkshop(map: MapBuilder, floorY: number): void {
     p.chunk(boardX0 + 0.98, y0 + 0.055, wallZ + 0.12, 0.035, RUST, 1);
     p.chunk(boardX0 + 2.1, y0 + 0.055, wallZ + 0.1, 0.04, STEEL_BARE, 2);
 
-    // Each tool hangs on two hooks over a dark outline, so its silhouette
-    // reads at a distance.
-    const outline = (cx: number, cy: number, w: number, h: number): void => {
-      p.box(cx, cy - h / 2, wallZ + 0.025, w + 0.05, h + 0.05, 0.012, BLACK);
-    };
-    const hooks = (cx: number, top: number, spread: number): void => {
-      for (const s of [-1, 1]) {
-        p.alongZ(
-          cx + s * spread,
-          top,
-          wallZ + 0.02,
-          wallZ + 0.1,
-          0.02,
-          STEEL_BARE,
-        );
-      }
-    };
+    // A shadow board in two rows, all inside the board: each tool hangs on
+    // pegs or a rail over its outline painted a shade darker than the board,
+    // so the gaps where tools were taken and not put back show. A faded tag
+    // over each group.
+    const SHADOW = 0x2c333d;
+    const TAG = 0x8d8a7e;
+    const GRIP_RED = 0x6a3a30;
     const zt = wallZ + 0.045;
-    const mid = y0 + 0.5;
-    let x = boardX0 + 0.28;
+    /** An outline from `bottom` up `h`, `w` wide, centred on x. */
+    const outline = (x: number, bottom: number, w: number, h: number): void => {
+      p.box(x, bottom - 0.02, wallZ + 0.025, w + 0.04, h + 0.04, 0.008, SHADOW);
+    };
+    const peg = (x: number, y: number): void => {
+      p.alongZ(x, y, wallZ + 0.02, wallZ + 0.09, 0.016, STEEL_BARE);
+    };
+    /** A faded paper tag, its marker text a couple of dark strokes. */
+    const tag = (x: number, w: number): void => {
+      p.box(x, 2.1, wallZ + 0.026, w, 0.04, 0.006, TAG);
+      p.box(x - w * 0.15, 2.115, wallZ + 0.03, w * 0.45, 0.009, 0.003, BLACK);
+      p.box(x + w * 0.22, 2.115, wallZ + 0.03, w * 0.2, 0.009, 0.003, BLACK);
+    };
 
-    // Hammer, hung head up: a long handle and a heavy head.
-    outline(x, mid + 0.4, 0.18, 0.78);
-    p.box(x, mid + 0.0, zt, 0.05, 0.62, 0.03, TIMBER);
-    p.box(x + 0.02, mid + 0.6, zt, 0.19, 0.1, 0.045, CHARCOAL);
-    p.box(x - 0.1, mid + 0.58, zt, 0.06, 0.14, 0.045, STEEL_BARE);
-    hooks(x, mid + 0.55, 0.06);
-    x += 0.45;
+    // ---- The upper row, hanging from pegs at 2.07 m.
+    // A claw hammer, head up.
+    outline(13.68, 1.66, 0.17, 0.41);
+    p.box(13.68, 1.66, zt, 0.045, 0.34, 0.03, TIMBER);
+    p.box(13.68, 1.995, zt, 0.17, 0.075, 0.045, CHARCOAL);
+    p.box(13.6, 1.97, zt, 0.04, 0.05, 0.04, STEEL_BARE);
+    peg(13.62, 1.98);
+    peg(13.74, 1.98);
 
-    // A big adjustable wrench: a long shank and an open jaw.
-    outline(x, mid + 0.42, 0.2, 0.84);
-    p.box(x, mid + 0.0, zt, 0.065, 0.66, 0.03, STEEL_BARE);
-    p.box(x - 0.045, mid + 0.62, zt, 0.07, 0.2, 0.03, STEEL_BARE);
-    p.box(x + 0.055, mid + 0.58, zt, 0.07, 0.13, 0.03, STEEL_BARE);
-    p.chunk(x, mid + 0.04, zt + 0.02, 0.05, ACCENT);
-    hooks(x, mid + 0.5, 0.05);
-    x += 0.5;
+    // A rubber mallet: a short handle and a black head.
+    outline(13.98, 1.66, 0.15, 0.39);
+    p.box(13.98, 1.66, zt, 0.04, 0.3, 0.03, TIMBER_DARK);
+    p.box(13.98, 1.96, zt, 0.15, 0.09, 0.06, 0x24272b);
+    peg(13.93, 1.95);
+    peg(14.03, 1.95);
 
-    // A hand saw: a wide blade, a toothed edge and a timber grip.
-    outline(x + 0.05, mid + 0.3, 0.4, 0.72);
-    p.box(x, mid + 0.05, zt, 0.26, 0.5, 0.02, STEEL_LIGHT);
-    p.box(x - 0.115, mid + 0.05, zt + 0.012, 0.03, 0.5, 0.02, CHARCOAL);
-    p.box(x + 0.13, mid + 0.05, zt, 0.04, 0.5, 0.02, STEEL_BARE);
-    p.box(x + 0.08, mid + 0.5, zt, 0.17, 0.2, 0.04, TIMBER_DARK);
-    hooks(x, mid + 0.4, 0.07);
-    x += 0.52;
+    // An adjustable wrench, its jaw up, the knurl dark.
+    outline(14.25, 1.66, 0.11, 0.38);
+    p.box(14.25, 1.66, zt, 0.05, 0.32, 0.025, STEEL_BARE);
+    p.box(14.25, 1.96, zt, 0.11, 0.08, 0.03, STEEL_BARE);
+    p.box(14.27, 1.98, zt + 0.01, 0.03, 0.05, 0.02, BLACK);
+    p.post(14.25, 1.67, zt, 0.018, 0.012, BLACK);
+    peg(14.25, 1.99);
 
-    // Pliers: crossed arms with yellow grips.
-    outline(x, mid + 0.3, 0.2, 0.62);
-    p.box(x - 0.03, mid + 0.0, zt, 0.04, 0.5, 0.03, STEEL_BARE, 0, -0.12);
-    p.box(
-      x + 0.03,
-      mid + 0.0,
-      zt + 0.012,
-      0.04,
-      0.5,
-      0.03,
-      STEEL_BARE,
-      0,
-      0.12,
-    );
-    p.box(x - 0.05, mid + 0.0, zt, 0.055, 0.2, 0.04, ACCENT, 0, -0.12);
-    p.box(x + 0.05, mid + 0.0, zt + 0.012, 0.055, 0.2, 0.04, ACCENT, 0, 0.12);
-    hooks(x, mid + 0.42, 0.05);
-    x += 0.4;
+    // (Gone: a big spanner's outline and its two pegs, empty.)
+    outline(14.5, 1.72, 0.07, 0.32);
+    peg(14.5, 1.97);
+    peg(14.5, 1.8);
 
-    // Three screwdrivers of different length on one rail.
-    for (const [len, handle] of [
-      [0.58, ACCENT],
-      [0.46, CHARCOAL],
-      [0.36, ACCENT],
+    // A hacksaw: the frame, the blade under it and the grip.
+    outline(14.95, 1.85, 0.42, 0.2);
+    p.box(14.95, 2.02, zt, 0.36, 0.025, 0.02, STEEL);
+    p.box(15.12, 1.86, zt, 0.025, 0.185, 0.02, STEEL);
+    p.box(14.97, 1.865, zt + 0.006, 0.33, 0.014, 0.008, STEEL_LIGHT);
+    p.box(14.77, 1.86, zt, 0.05, 0.13, 0.035, GRIP_RED);
+    peg(14.85, 2.06);
+    peg(15.05, 2.06);
+
+    // Pliers and a pair of side cutters, crossed arms with dull grips.
+    for (const [x, len, grip] of [
+      [15.33, 0.3, GRIP_RED],
+      [15.52, 0.24, ACCENT],
     ] as const) {
-      outline(x, mid + len - 0.12, 0.1, len + 0.12);
-      p.box(x, mid + 0.0, zt, 0.065, 0.2, 0.05, handle);
-      p.box(x, mid + 0.2, zt, 0.02, len - 0.2, 0.02, STEEL_BARE);
-      hooks(x, mid + len - 0.1, 0.03);
-      x += 0.19;
+      outline(x, 2.0 - len, 0.12, len);
+      p.box(x - 0.018, 2.0 - len, zt, 0.025, len, 0.02, STEEL_BARE, 0, -0.08);
+      p.box(x + 0.018, 2.0 - len, zt + 0.01, 0.025, len, 0.02, STEEL_BARE, 0, 0.08);
+      p.box(x - 0.03, 2.0 - len, zt + 0.004, 0.035, len * 0.5, 0.03, grip, 0, -0.08);
+      p.box(x + 0.03, 2.0 - len, zt + 0.014, 0.035, len * 0.5, 0.03, grip, 0, 0.08);
+      peg(x, 1.99);
     }
 
-    // A tape measure on a single hook.
-    x += 0.15;
-    outline(x, mid + 0.18, 0.28, 0.4);
-    p.box(x, mid + 0.0, zt, 0.2, 0.2, 0.06, ACCENT);
-    p.box(x, mid + 0.02, zt + 0.032, 0.12, 0.12, 0.01, CHARCOAL);
-    p.box(x, mid + 0.2, zt, 0.05, 0.08, 0.03, STEEL_BARE);
-    hooks(x, mid + 0.26, 0.0);
+    // (Gone: a second pair of pliers.)
+    outline(15.7, 1.7, 0.12, 0.3);
+    peg(15.7, 1.99);
+
+    // A tape measure on its clip.
+    outline(16.0, 1.82, 0.16, 0.2);
+    p.box(16.0, 1.82, zt, 0.15, 0.15, 0.05, 0x4a4840);
+    p.box(16.0, 1.85, zt + 0.026, 0.09, 0.09, 0.006, CHARCOAL);
+    p.box(16.06, 1.83, zt + 0.02, 0.05, 0.01, 0.03, STEEL_BARE);
+    peg(16.0, 1.99);
+
+    // A try square: a timber stock and a steel blade.
+    outline(16.37, 1.75, 0.26, 0.27);
+    p.box(16.28, 1.75, zt, 0.05, 0.25, 0.035, TIMBER_DARK);
+    p.box(16.4, 1.96, zt, 0.22, 0.035, 0.012, STEEL_BARE);
+    peg(16.33, 2.04);
+
+    // A coil of copper wire on a hook.
+    p.bar(16.74, 1.86, zt + 0.01, 0.05, 0.2, 0x6a4a2c, Math.PI / 2);
+    p.bar(16.74, 1.86, zt + 0.037, 0.006, 0.11, 0x434d5c, Math.PI / 2);
+    peg(16.74, 1.98);
+
+    tag(13.84, 0.3);
+    tag(14.4, 0.2);
+    tag(15.0, 0.26);
+    tag(15.5, 0.3);
+    tag(16.2, 0.36);
+
+    // ---- The lower row, from a rail and a rack at about 1.6 m.
+    // Combination spanners, graduated, on one rail: one missing.
+    p.alongX(13.55, 14.27, 1.62, wallZ + 0.07, 0.012, STEEL_BARE);
+    peg(13.55, 1.62);
+    peg(14.27, 1.62);
+
+    [0.14, 0.16, 0.18, 0.2, 0.22, 0.25].forEach((len, k) => {
+      const x = 13.6 + k * 0.125;
+
+      outline(x, 1.6 - len, 0.05, len);
+
+      if (k === 4) return;
+
+      p.box(x, 1.6 - len + 0.035, zt, 0.022, len - 0.06, 0.012, STEEL_BARE);
+      p.post(x, 1.56, zt, 0.012, 0.05, STEEL_BARE);
+      p.box(x, 1.6 - len, zt, 0.045, 0.04, 0.012, STEEL_BARE);
+      p.box(x, 1.6 - len + 0.012, zt + 0.007, 0.016, 0.03, 0.004, SHADOW);
+    });
+
+    // A screwdriver rack: a steel strip with the drivers dropped through it,
+    // handles up; one slot empty.
+    p.box(14.75, 1.555, wallZ + 0.05, 0.62, 0.025, 0.06, STEEL);
+
+    [0.22, 0.18, 0.2, 0.15, 0.12, 0.17].forEach((len, k) => {
+      const x = 14.5 + k * 0.1;
+
+      if (k === 2) return;
+
+      p.box(x, 1.58, wallZ + 0.055, 0.035, 0.1, 0.035, k % 2 ? CHARCOAL : GRIP_RED);
+      p.box(x, 1.555 - len, wallZ + 0.055, 0.01, len, 0.01, STEEL_BARE);
+    });
+
+    // Files and two cold chisels on pegs.
+    for (const [x, len, handle] of [
+      [15.22, 0.2, TIMBER],
+      [15.3, 0.17, TIMBER_DARK],
+      [15.38, 0.19, TIMBER],
+    ] as const) {
+      outline(x, 1.6 - len - 0.08, 0.04, len + 0.08);
+      p.box(x, 1.6 - len - 0.08, zt, 0.028, len, 0.01, STEEL);
+      p.box(x, 1.6 - 0.08, zt, 0.032, 0.08, 0.025, handle);
+      peg(x, 1.61);
+    }
+
+    for (const x of [15.5, 15.57]) {
+      p.box(x, 1.38, zt, 0.022, 0.2, 0.022, STEEL_BARE);
+      peg(x, 1.59);
+    }
+
+    // (Gone: a hand drill.)
+    outline(15.8, 1.32, 0.16, 0.26);
+    peg(15.8, 1.6);
+
+    // Sockets along a rail, smallest to largest, and the ratchet that goes
+    // with them.
+    p.alongX(16.02, 16.55, 1.5, wallZ + 0.04, 0.014, STEEL);
+
+    [0.028, 0.032, 0.036, 0.04, 0.044, 0.05, 0.056].forEach((d, k) => {
+      p.alongZ(16.06 + k * 0.075, 1.5, wallZ + 0.04, wallZ + 0.09, d, STEEL_BARE);
+    });
+
+    outline(16.75, 1.34, 0.07, 0.26);
+    p.box(16.75, 1.34, zt, 0.03, 0.2, 0.02, CHARCOAL);
+    p.box(16.75, 1.53, zt, 0.065, 0.055, 0.03, STEEL_BARE);
+    peg(16.75, 1.58);
 
     // The task light: a bracket on the wall, an arm, and a conical hood over
     // the bench with a bright lens in its mouth.
@@ -375,7 +461,8 @@ export function furnishWorkshop(map: MapBuilder, floorY: number): void {
     p.post(lampX, lampY - 0.06, NORTH + 0.62, 0.09, 0.05, CHARCOAL);
     p.post(lampX, lampY - 0.2, NORTH + 0.62, 0.15, 0.2, CHARCOAL);
     p.post(lampX, lampY - 0.3, NORTH + 0.62, 0.1, 0.34, CHARCOAL);
-    p.post(lampX, lampY - 0.32, NORTH + 0.62, 0.025, 0.3, 0xfff1d6);
+    // (A warm, not a white, lens: the bench is what it lights.)
+    p.post(lampX, lampY - 0.32, NORTH + 0.62, 0.025, 0.3, 0xdcceb0);
 
     map.createFitting("fittings-toolwall", F, p.elements, []);
   }
@@ -396,19 +483,45 @@ export function furnishWorkshop(map: MapBuilder, floorY: number): void {
     p.box(cx, 0.8, cz, x1 - x0 + 0.02, 0.06, z1 - z0 + 0.02, CHARCOAL);
     p.box(cx, 0.86, z0 + 0.05, x1 - x0 - 0.05, 0.1, 0.08, CHARCOAL);
 
+    // The second drawer left pulled right out (its tools in it), the top one
+    // ajar: whoever used it last did not close up.
     for (let i = 0; i < 4; i++) {
       const y = 0.14 + i * 0.165;
+      const out = i === 1 ? 0.25 : i === 3 ? 0.05 : 0;
+      const w = x1 - x0 - 0.06;
 
       p.box(
         cx,
         y,
-        z1 + 0.005,
-        x1 - x0 - 0.06,
+        z1 + 0.005 + out,
+        w,
         0.145,
         0.02,
         i % 2 === 0 ? STEEL_LIGHT : STEEL,
       );
-      p.alongX(cx - 0.17, cx + 0.17, y + 0.1, z1 + 0.035, 0.025, ACCENT);
+      p.alongX(cx - 0.17, cx + 0.17, y + 0.1, z1 + 0.035 + out, 0.025, ACCENT);
+
+      if (out > 0) {
+        // The drawer's sides and floor where they show out of the chest.
+        for (const s of [-1, 1]) {
+          p.box(cx + s * (w / 2 - 0.01), y + 0.01, z1 - 0.005 + out / 2, 0.012, 0.11, out, STEEL);
+        }
+
+        p.box(cx, y + 0.01, z1 - 0.005 + out / 2, w - 0.02, 0.01, out, CHARCOAL);
+      }
+
+      if (i === 1) {
+        // In it: a row of spanners, a few sockets and a screwdriver.
+        for (let k = 0; k < 5; k++) {
+          p.box(cx - 0.18 + k * 0.05, y + 0.02, z1 + 0.13, 0.03, 0.012, 0.2 - k * 0.015, STEEL_BARE);
+        }
+
+        for (let k = 0; k < 4; k++) {
+          p.post(cx + 0.1 + (k % 2) * 0.06, y + 0.02, z1 + 0.06 + Math.floor(k / 2) * 0.07, 0.04, 0.035, STEEL_BARE);
+        }
+
+        p.box(cx + 0.14, y + 0.02, z1 + 0.2, 0.2, 0.025, 0.03, GRIP_RED_CHEST, 0.1);
+      }
     }
 
     for (const wx of [x0 + 0.06, x1 - 0.06]) {
@@ -418,6 +531,358 @@ export function furnishWorkshop(map: MapBuilder, floorY: number): void {
 
     map.createFitting("fittings-chest", F, p.elements, [
       { minX: x0, maxX: x1, minZ: z0, maxZ: z1, top: 0.95 },
+    ]);
+  }
+
+  // ============================================ the workstation's details
+  // What was being worked on when the place was left, in small groups on
+  // the bench; drawers left open; a parts crate in the corner by it; the
+  // wall socket the bench lamp and the work are plugged into; a drawing and
+  // a notice on the wall. Drawn only, but for the crate (against the walls,
+  // off every way through).
+  {
+    const p = new Pieces();
+    const t = 0.9;
+    const WEAR = 0x2c2218;
+    const PCB = 0x2f4a36;
+    const PORCELAIN = 0x8f8b7e;
+    const COPPER = 0x7a5a36;
+    const PAPER = 0x99947f;
+    const RAG = 0x4a4438;
+    const LEATHER = 0x5a4a38;
+    const CABLE = 0x1c1e22;
+    const random = rng(5021);
+
+    // ---- A control box at the back of the bench by the vise, its cover off
+    // and laid beside it: a circuit board, two relays, a terminal strip with
+    // its wires cut and hanging out.
+    {
+      const cx = 13.86;
+      const face = NORTH + 0.15;
+
+      p.box(cx, t, NORTH + 0.09, 0.3, 0.26, 0.12, CHARCOAL);
+      p.box(cx, t + 0.02, face + 0.001, 0.26, 0.22, 0.004, 0x1f2328);
+      p.box(cx - 0.05, t + 0.08, face + 0.004, 0.13, 0.1, 0.006, PCB);
+
+      for (const [dx, dy] of [
+        [-0.08, 0.12],
+        [-0.03, 0.1],
+        [-0.06, 0.09],
+      ] as const) {
+        p.box(cx + dx, t + dy, face + 0.008, 0.025, 0.012, 0.006, BLACK);
+      }
+
+      p.box(cx + 0.08, t + 0.1, face + 0.004, 0.04, 0.05, 0.03, BLACK);
+      p.box(cx + 0.08, t + 0.16, face + 0.004, 0.04, 0.05, 0.03, BLACK);
+      p.box(cx, t + 0.035, face + 0.006, 0.22, 0.03, 0.02, PORCELAIN);
+
+      for (let k = 0; k < 4; k++) {
+        p.chunk(cx - 0.08 + k * 0.055, t + 0.06, face + 0.016, 0.014, STEEL_BARE);
+      }
+
+      // Wire tails out of the strip, over the lip and onto the bench.
+      for (const [dx, color] of [
+        [-0.07, 0x6a2a22],
+        [0.0, CABLE],
+        [0.06, 0x3a4458],
+      ] as const) {
+        const x = cx + dx;
+
+        p.cable(x, t + 0.045, face + 0.04, 0.07, 0.008, color, Math.PI / 2, -0.6);
+        p.cable(x + 0.01, t + 0.006, face + 0.12, 0.08, 0.008, color, Math.PI / 2 - 0.2);
+        p.cable(x + 0.02, t + 0.006, face + 0.165, 0.015, 0.004, COPPER, Math.PI / 2 - 0.2);
+      }
+
+      // The cover, face down, and its four screws beside it.
+      p.box(cx + 0.38, t, NORTH + 0.22, 0.3, 0.012, 0.24, CHARCOAL, 0.15);
+
+      for (let k = 0; k < 4; k++) {
+        p.chunk(cx + 0.57 + (k % 2) * 0.03, t, NORTH + 0.16 + Math.floor(k / 2) * 0.04, 0.014, STEEL_BARE);
+      }
+    }
+
+    // ---- A small motor half stripped: the end bell off and stood on the
+    // bench, the rotor drawn part way out showing its copper, the terminal
+    // box's lid off. Its lead runs along the back of the bench to the socket.
+    const mx = 15.22;
+    const mz = NORTH + 0.25;
+
+    p.box(mx, t, mz, 0.24, 0.03, 0.2, CHARCOAL);
+    p.bar(mx, t + 0.12, mz, 0.26, 0.2, STEEL);
+
+    for (const dx of [-0.08, 0, 0.08]) {
+      p.bar(mx + dx, t + 0.12, mz, 0.012, 0.215, STEEL_LIGHT);
+    }
+
+    p.bar(mx + 0.13, t + 0.12, mz, 0.008, 0.17, 0x16181a);
+    p.bar(mx + 0.2, t + 0.12, mz, 0.14, 0.13, COPPER);
+    p.bar(mx + 0.32, t + 0.12, mz, 0.12, 0.024, STEEL_BARE);
+    p.post(mx + 0.42, t, mz + 0.02, 0.05, 0.2, STEEL);
+    p.post(mx + 0.42, t + 0.05, mz + 0.02, 0.008, 0.06, STEEL_BARE);
+    p.box(mx - 0.04, t + 0.22, mz, 0.08, 0.05, 0.08, CHARCOAL);
+    p.box(mx - 0.04, t + 0.268, mz, 0.06, 0.004, 0.06, BLACK);
+    p.box(mx + 0.03, t, mz + 0.16, 0.08, 0.012, 0.08, CHARCOAL, 0.6);
+
+    for (const [k, color] of [0x6a2a22, CABLE, 0x3a4458].entries()) {
+      p.cable(mx - 0.04 + (k - 1) * 0.02, t + 0.28, mz + 0.05, 0.12, 0.007, color, Math.PI / 2, -0.9);
+    }
+
+    // ---- The gearbox's loose parts: a magnetic tray of its bolts, and two
+    // gears laid out on the boards by it.
+    {
+      const tx = 16.05;
+      const tz = NORTH + 0.23;
+
+      p.box(tx, t, tz, 0.2, 0.012, 0.13, CHARCOAL);
+
+      for (const s of [-1, 1]) {
+        p.box(tx, t + 0.012, tz + s * 0.06, 0.2, 0.02, 0.01, CHARCOAL);
+        p.box(tx + s * 0.095, t + 0.012, tz, 0.01, 0.02, 0.13, CHARCOAL);
+      }
+
+      for (let k = 0; k < 7; k++) {
+        p.chunk(tx - 0.07 + random() * 0.14, t + 0.014, tz - 0.04 + random() * 0.08, 0.016, k % 3 ? STEEL_BARE : RUST);
+      }
+
+      for (const [gxx, gzz, r] of [
+        [15.82, NORTH + 0.22, 0.06],
+        [16.3, NORTH + 0.2, 0.045],
+      ] as const) {
+        p.post(gxx, t, gzz, 0.02, r * 2, STEEL_BARE);
+        p.post(gxx, t, gzz, 0.024, 0.02, BLACK);
+
+        for (let k = 0; k < 10; k++) {
+          const a = (k / 10) * Math.PI * 2;
+
+          p.box(gxx + Math.cos(a) * r, t, gzz + Math.sin(a) * r, 0.016, 0.02, 0.012, STEEL_BARE, -a);
+        }
+      }
+    }
+
+    // ---- Left in a hurry: a mug, a glove, a rag over the front edge, a tin
+    // of screws knocked over behind the gearbox, and a clipboard of notes.
+    p.post(14.6, t, 16.08, 0.1, 0.085, 0x5c5850);
+    p.post(14.6, t + 0.094, 16.08, 0.004, 0.07, 0x1a1410);
+    p.box(14.65, t + 0.03, 16.08, 0.02, 0.05, 0.012, 0x5c5850);
+
+    p.box(14.96, t, 16.1, 0.11, 0.025, 0.09, LEATHER, 0.5);
+
+    for (let k = 0; k < 4; k++) {
+      const a = 0.5 + (k - 1.5) * 0.18;
+
+      p.box(14.96 + Math.cos(a) * 0.09, t, 16.1 - Math.sin(a) * 0.09, 0.06, 0.02, 0.018, LEATHER, a);
+    }
+
+    p.box(16.8, t, 16.12, 0.2, 0.012, 0.14, RAG, 0.1);
+    p.box(16.8, t - 0.15, 16.205, 0.2, 0.16, 0.012, RAG, 0.1, 0, 0.08);
+
+    p.bar(16.86, t + 0.035, NORTH + 0.24, 0.09, 0.07, 0x5a6066, 0.3);
+
+    for (let k = 0; k < 9; k++) {
+      p.box(16.84 - random() * 0.2, t, NORTH + 0.3 + random() * 0.12, 0.03, 0.008, 0.008, STEEL_BARE, random() * 3);
+    }
+
+    // The clipboard leant against the wall, a sheet of notes on it.
+    p.box(14.62, t, NORTH + 0.05, 0.23, 0.26, 0.012, TIMBER_DARK, 0, 0, -0.2);
+    p.box(14.62, t + 0.02, NORTH + 0.062, 0.2, 0.2, 0.004, PAPER, 0, 0, -0.2);
+    p.box(14.62, t + 0.22, NORTH + 0.035, 0.08, 0.025, 0.015, STEEL_BARE, 0, 0, -0.2);
+
+    // ---- The worktop's wear: oil soaked into the boards under the motor
+    // and the gearbox, a scorch, and scratches along the front.
+    p.box(15.25, t + 0.001, NORTH + 0.3, 0.42, 0.003, 0.3, WEAR, 0.2);
+    p.box(16.45, t + 0.001, 15.92, 0.3, 0.003, 0.22, WEAR, -0.3);
+    p.box(14.3, t + 0.001, 16.0, 0.12, 0.003, 0.09, 0x1a1512, 0.7);
+
+    for (let k = 0; k < 6; k++) {
+      p.box(13.8 + k * 0.5 + random() * 0.2, t + 0.001, 16.1 + random() * 0.06, 0.18 + random() * 0.2, 0.002, 0.004, 0x8a7a62, (random() - 0.5) * 0.3);
+    }
+
+    // ---- Two drawers hung under the bench, one pulled out with its tools,
+    // one left ajar.
+    for (const [x0, x1, out] of [
+      [16.24, 16.76, 0.2],
+      [13.66, 14.16, 0.05],
+    ] as const) {
+      const cx = (x0 + x1) / 2;
+      const w = x1 - x0;
+      // The housing's front: the drawer slides out of it.
+      const front = NORTH + 0.77;
+
+      // The housing, on straps from under the top.
+      p.box(cx, 0.5, NORTH + 0.47, w + 0.02, 0.13, 0.6, CHARCOAL);
+
+      for (const s of [-1, 1]) {
+        p.box(cx + s * (w / 2 - 0.02), 0.63, NORTH + 0.3, 0.03, 0.15, 0.03, STEEL);
+        p.box(cx + s * (w / 2 - 0.02), 0.63, front - 0.06, 0.03, 0.15, 0.03, STEEL);
+      }
+
+      // The drawer: sides and floor where they show, the front and its pull.
+      for (const s of [-1, 1]) {
+        p.box(cx + s * (w / 2 - 0.02), 0.51, front + out / 2, 0.012, 0.1, out, STEEL);
+      }
+
+      p.box(cx, 0.51, front + out / 2, w - 0.04, 0.01, out, CHARCOAL);
+      p.box(cx, 0.505, front + out + 0.01, w - 0.02, 0.12, 0.02, STEEL_LIGHT);
+      p.alongX(cx - 0.12, cx + 0.12, 0.6, front + out + 0.035, 0.02, ACCENT);
+
+      if (out > 0.1) {
+        p.box(cx - 0.12, 0.52, front + out / 2, 0.18, 0.012, 0.025, STEEL_BARE, 0.1);
+        p.box(cx - 0.1, 0.52, front + out / 2 + 0.05, 0.16, 0.012, 0.022, STEEL_BARE, -0.05);
+        p.post(cx + 0.1, 0.52, front + out / 2, 0.04, 0.035, STEEL_BARE);
+        p.post(cx + 0.16, 0.52, front + out / 2 + 0.04, 0.035, 0.03, STEEL_BARE);
+        p.box(cx + 0.05, 0.52, front + out / 2 + 0.07, 0.12, 0.008, 0.008, TIMBER);
+      }
+    }
+
+    // ---- The wall socket above the chest, the bench lamp's flex and the
+    // motor's lead both plugged into it.
+    const sx = 17.2;
+    const sy = 1.02;
+
+    p.box(sx, sy, NORTH + 0.025, 0.16, 0.12, 0.05, CHARCOAL);
+
+    for (const dx of [-0.04, 0.04]) {
+      p.box(sx + dx, sy + 0.03, NORTH + 0.052, 0.05, 0.06, 0.006, 0x1a1c20);
+      p.box(sx + dx, sy + 0.035, NORTH + 0.06, 0.04, 0.05, 0.04, BLACK);
+    }
+
+    p.box(sx, sy + 0.124, NORTH + 0.03, 0.05, 0.03, 0.004, 0x9a8836);
+
+    // The lamp's flex: from its bracket up, east along the wall over the
+    // board's header, and down to the socket, clipped.
+    {
+      const lampX = benchCx - 0.3;
+      const y = 2.86;
+      const z = NORTH + 0.012;
+
+      p.cableUp(lampX, 2.76, z, y - 2.76, 0.012, CABLE);
+      p.cable((lampX + sx + 0.04) / 2, y, z, sx + 0.04 - lampX, 0.012, CABLE);
+      // (Into the socket box's top.)
+      p.cableUp(sx + 0.04, sy + 0.12, z, y - sy - 0.12, 0.012, CABLE);
+
+      for (let x = lampX + 0.4; x < sx; x += 0.6) {
+        p.box(x, y - 0.012, z, 0.02, 0.024, 0.02, GREY_BIN);
+      }
+
+      for (let yy = sy + 0.5; yy < y; yy += 0.6) {
+        p.box(sx + 0.04, yy, z, 0.024, 0.02, 0.02, GREY_BIN);
+      }
+    }
+
+    // The motor's lead: out of its back end, along the back of the bench
+    // (behind the gearbox's lid), up the wall at the bench's end, along it
+    // over the chest's back and into the socket's left plug.
+    {
+      const z = NORTH + 0.13;
+      const y = t + 0.006;
+      const wallY = 1.06;
+      const wallZ = NORTH + 0.035;
+      const pts: Array<[number, number, number]> = [
+        [mx - 0.13, t + 0.1, mz - 0.02],
+        [mx - 0.17, y + 0.02, z + 0.03],
+        [mx - 0.1, y, z],
+        [16.9, y, z],
+        [16.97, y + 0.04, z - 0.05],
+        [16.98, wallY, wallZ],
+        [sx - 0.04, wallY, wallZ],
+        [sx - 0.04, sy + 0.04, NORTH + 0.08],
+      ];
+
+      for (let k = 1; k < pts.length; k++) {
+        const [ax, ay, az] = pts[k - 1];
+        const [bx2, by, bz] = pts[k];
+        const dx = bx2 - ax;
+        const dy = by - ay;
+        const dz = bz - az;
+
+        p.cable(
+          (ax + bx2) / 2,
+          (ay + by) / 2,
+          (az + bz) / 2,
+          Math.hypot(dx, dy, dz) + 0.01,
+          0.012,
+          CABLE,
+          Math.atan2(-dz, dx),
+          Math.atan2(dy, Math.hypot(dx, dz)),
+        );
+      }
+
+      p.box(16.98, 0.98, wallZ - 0.005, 0.03, 0.02, 0.02, GREY_BIN);
+    }
+
+    // ---- A parts crate in the corner by the bench's west end: offcuts of
+    // bar and angle out of it, a grey bin of fittings on it.
+    {
+      const cx = 13.15;
+      const cz = NORTH + 0.29;
+
+      p.box(cx, 0, cz, 0.38, 0.3, 0.42, TIMBER_DARK);
+
+      for (const y of [0.08, 0.2]) {
+        p.box(cx, y, cz + 0.212, 0.38, 0.05, 0.008, TIMBER);
+      }
+
+      p.box(cx, 0.3, cz, 0.36, 0.005, 0.4, 0x1a1714);
+
+      for (const [dx, dz, len, rz, color] of [
+        [-0.08, -0.08, 0.6, 0.15, STEEL_BARE],
+        [0.05, -0.1, 0.5, -0.1, RUST],
+        [0.1, 0.05, 0.45, 0.2, STEEL],
+      ] as const) {
+        p.bar(cx + dx, 0.3 + len * 0.3, cz + dz, len, 0.025, color, Math.PI / 2, Math.PI / 2 - rz);
+      }
+
+      p.box(cx - 0.02, 0.305, cz + 0.1, 0.22, 0.12, 0.16, GREY_BIN);
+
+      for (let k = 0; k < 5; k++) {
+        p.chunk(cx - 0.1 + random() * 0.16, 0.42, cz + 0.04 + random() * 0.1, 0.018, STEEL_BARE);
+      }
+    }
+
+    // ---- On the wall over the crate: a technical drawing of the gearbox
+    // (an exploded view, faded), and a maintenance notice under a warning
+    // strip, both pinned up and curling.
+    {
+      const z = NORTH + 0.006;
+
+      p.box(12.98, 1.35, z, 0.42, 0.3, 0.004, 0x8f8f86);
+      p.box(12.98, 1.37, z + 0.003, 0.38, 0.26, 0.002, 0x7f8a8e);
+
+      for (const [dx, dy, w, h] of [
+        [-0.1, 0.1, 0.1, 0.08],
+        [0.02, 0.07, 0.08, 0.14],
+        [0.12, 0.12, 0.06, 0.06],
+        [-0.12, 0.0, 0.16, 0.004],
+        [0.0, 0.22, 0.3, 0.004],
+      ] as const) {
+        p.box(12.98 + dx, 1.37 + dy, z + 0.005, w, h, 0.002, 0x3c4448);
+      }
+
+      p.box(13.17, 1.86, z, 0.21, 0.3, 0.004, PAPER);
+      p.box(13.17, 2.1, z + 0.003, 0.21, 0.05, 0.002, 0x9a8836);
+
+      for (let k = 0; k < 6; k++) {
+        p.box(13.17 - 0.03 + (k % 2) * 0.02, 1.9 + k * 0.03, z + 0.004, 0.14 - (k % 3) * 0.03, 0.008, 0.002, 0x3a3a36);
+      }
+
+      for (const [x, y, color] of [
+        [12.79, 1.62, STEEL_BARE],
+        [13.17, 1.62, 0x8a3a2a],
+        [13.08, 2.13, 0x8a3a2a],
+        [13.26, 2.13, STEEL_BARE],
+      ] as const) {
+        p.chunk(x, y, z + 0.006, 0.014, color);
+      }
+    }
+
+    map.createFitting("fittings-workstation", F, p.elements, [
+      {
+        minX: 12.96,
+        maxX: 13.34,
+        minZ: NORTH,
+        maxZ: NORTH + 0.5,
+        top: 0.31,
+      },
     ]);
   }
 
@@ -1039,17 +1504,24 @@ export function furnishWorkshop(map: MapBuilder, floorY: number): void {
   furnishWorkshopPipes(map, F);
 
   // ================================================================ lights
-  // A cool task light over the bench, and a pendant over the machines. Short
+  // A task light over the bench, and a pendant over the machines. Short
   // range and modest, so the work areas read without lighting the arena.
+  // The bench's is a cone out of its hood onto the worktop and the board's
+  // foot (not a bare point light washing the wall above), so the tools and
+  // the work read while the rest of the room stays dark.
   map.addLight({
     id: "workshop-light-bench",
     x: benchCx - 0.3,
-    y: F + 2.2,
+    // (At the hood's mouth: its glowing glass sits in the lens drawn there.)
+    y: F + 2.3,
     z: NORTH + 0.62,
     // Warm, like the rest of the site's work lights (not a cold white).
     color: 0xffd9b0,
-    intensity: 2.2,
-    distance: 6.5,
+    intensity: 3.2,
+    distance: 5,
+    target: { x: benchCx, y: F + 0.9, z: NORTH + 0.42 },
+    // (Wide enough to reach both ends of the bench and the board's corners.)
+    angle: 1.15,
   });
   map.addLight({
     id: "workshop-light-machines",

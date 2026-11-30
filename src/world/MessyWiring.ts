@@ -19,6 +19,17 @@ import { GUNMETAL, STEEL_BARE } from "./RoomKit";
  */
 
 const RED = [0xb02a22, 0xb02a22, 0xb02a22, 0x7a1f1a];
+
+/**
+ * Work lamps fixed to a wall or a bench with their own flex drawn where they
+ * are (no pole, nothing to sprawl round): the Power Room's work lamp (fed
+ * from its cable tray, see PowerGrid) and the workshop's bench lamp (plugged
+ * into the socket by the bench, see WorkshopInterior).
+ */
+const OWN_WIRING: ReadonlySet<string> = new Set([
+  "light-power-room-work",
+  "workshop-light-bench",
+]);
 const OTHER = [0x1c1e22, 0x2e3238, 0xc8742a, 0xc9a43a, 0x6a7078];
 
 type Vec = [number, number, number];
@@ -309,7 +320,11 @@ export function furnishMessyWiring(map: MapBuilder): void {
     // A lamp bolted to a wall has its own cable run (RoofWiring), and a tube
     // light hangs in a fixture with its own conduit (ArmoryLighting): neither
     // has a pole to wind a lead round.
-    if (WALL_LAMPS[lamp.id] || lamp.id.startsWith("tube-")) {
+    if (
+      WALL_LAMPS[lamp.id] ||
+      lamp.id.startsWith("tube-") ||
+      OWN_WIRING.has(lamp.id)
+    ) {
       continue;
     }
 
