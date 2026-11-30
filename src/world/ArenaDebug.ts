@@ -195,6 +195,43 @@ export class ArenaDebug {
       this.group.add(edges);
     }
 
+    // What stops shots and throws but not a body (pipes, beams, equipment):
+    // all of it in one set of orange lines.
+    const shots = layout.shotSolids ?? [];
+
+    if (shots.length > 0) {
+      const points: number[] = [];
+
+      for (const s of shots) {
+        const xs = [s.minX, s.maxX];
+        const ys = [s.bottom ?? 0, s.height];
+        const zs = [s.minZ, s.maxZ];
+
+        // The 12 edges: 4 along each axis.
+        for (const y of ys) {
+          for (const z of zs) points.push(xs[0], y, z, xs[1], y, z);
+          for (const x of xs) points.push(x, y, zs[0], x, y, zs[1]);
+        }
+
+        for (const x of xs) {
+          for (const z of zs) points.push(x, ys[0], z, x, ys[1], z);
+        }
+      }
+
+      const geometry = new THREE.BufferGeometry();
+
+      geometry.setAttribute(
+        "position",
+        new THREE.Float32BufferAttribute(points, 3),
+      );
+      this.group.add(
+        new THREE.LineSegments(
+          geometry,
+          new THREE.LineBasicMaterial({ color: 0xfb923c }),
+        ),
+      );
+    }
+
     for (const platform of layout.platforms.filter((p) => p.role !== "ledge")) {
       const tag = labelSprite(`+${platform.height.toFixed(1)}m`, "#7dd3fc");
 

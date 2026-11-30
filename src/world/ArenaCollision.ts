@@ -76,6 +76,8 @@ const CELL_SIZE = 4;
 const CELL_REACH = 1;
 const CELL_OFFSET = 64;
 const CELL_STRIDE = 256;
+/** A cell with no shot-stopping props in it. */
+const NO_PROPS: readonly BoxSolid[] = [];
 
 /** Horizontal distance from (x, z) to a rectangle (0 when inside). */
 function distanceToRect(
@@ -126,6 +128,8 @@ export class ArenaCollision {
   private readonly solids: Solid[];
   /** Props that stop shots and throws but never a body (see ArenaLayout.shotSolids). */
   private readonly shotSolids: BoxSolid[];
+  /** The same, sorted into the cells they cover (a point test looks in one cell). */
+  private readonly shotCells = new Map<number, BoxSolid[]>();
 
   /** Solids that are open (a hatch that has been opened): they are not there. */
   private readonly opened = new Set<Solid>();
@@ -165,6 +169,29 @@ export class ArenaCollision {
     this.solids = allSolids(layout);
     this.sunken = { sunkenFloors: layout.sunkenFloors ?? [] };
     this.shotSolids = layout.shotSolids ?? [];
+
+    for (const prop of this.shotSolids) {
+      for (
+        let j = this.cellIndex(prop.minZ);
+        j <= this.cellIndex(prop.maxZ);
+        j++
+      ) {
+        for (
+          let i = this.cellIndex(prop.minX);
+          i <= this.cellIndex(prop.maxX);
+          i++
+        ) {
+          const key = j * CELL_STRIDE + i;
+          const list = this.shotCells.get(key);
+
+          if (list) {
+            list.push(prop);
+          } else {
+            this.shotCells.set(key, [prop]);
+          }
+        }
+      }
+    }
 
     for (const solid of this.solids) {
       // Walls, railings, hatch lids and tall posts too narrow to stand on. A low
@@ -1132,7 +1159,11 @@ export class ArenaCollision {
       const y = ay + (by - ay) * t;
       const z = az + (bz - az) * t;
 
-      for (const prop of this.shotSolids) {
+      const props =
+        this.shotCells.get(this.cellIndex(z) * CELL_STRIDE + this.cellIndex(x)) ??
+        NO_PROPS;
+
+      for (const prop of props) {
         if (
           x >= prop.minX &&
           x <= prop.maxX &&
