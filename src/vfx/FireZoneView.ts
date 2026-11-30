@@ -177,9 +177,14 @@ export class FireZoneView {
     glow.rotation.x = -Math.PI / 2;
     glow.position.y = 0.03;
     // The hot core is always drawn over the body of the flame (the two are
-    // sorted by distance otherwise, and the body can hide the core).
-    flames.renderOrder = 1;
-    cores.renderOrder = 2;
+    // sorted by distance otherwise, and the body can hide the core). All of
+    // it after the see-through things lying flat on a floor (puddles, the
+    // chamber's water trail and Venom spill, footprints: 3 and 4), which
+    // would otherwise paint over the flames standing in them (the flames
+    // write no depth), and before rain, halos, glass and smoke (5 and up).
+    glow.renderOrder = 4.4;
+    flames.renderOrder = 4.5;
+    cores.renderOrder = 4.6;
     flames.frustumCulled = false;
     cores.frustumCulled = false;
     embers.frustumCulled = false;

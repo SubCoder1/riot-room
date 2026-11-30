@@ -83,8 +83,9 @@ export class BarrelFire {
         Math.sin(angle) * radius,
       );
       core.position.copy(tongue.position);
-      tongue.renderOrder = 1;
-      core.renderOrder = 2;
+      // (After the floor's see-through surfaces, as FireZoneView's flames.)
+      tongue.renderOrder = 4.5;
+      core.renderOrder = 4.6;
       tongue.frustumCulled = false;
       core.frustumCulled = false;
       tongue.name = "flame";
