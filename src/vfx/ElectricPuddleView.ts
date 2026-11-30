@@ -60,9 +60,9 @@ function glowTexture(): THREE.DataTexture {
 }
 
 interface Arc {
-  ribbon: THREE.Mesh;
-  positions: Float32Array;
-  glow: THREE.Mesh;
+  /** Its place in each puddle's arc layer, and the puddle it is on now. */
+  slot: number;
+  puddle: number;
   /** When it flashes (seconds), and how long. */
   start: number;
   length: number;
@@ -70,15 +70,50 @@ interface Arc {
   next: number;
 }
 
+/**
+ * Every arc of one puddle in two meshes (one draw each, not two for every
+ * arc): the ribbons and the washes under them, each arc's brightness in its
+ * vertices' alpha.
+ */
+interface ArcLayer {
+  ribbon: THREE.Mesh;
+  ribbonPos: Float32Array;
+  ribbonCol: Float32Array;
+  glow: THREE.Mesh;
+  glowPos: Float32Array;
+  glowCol: Float32Array;
+}
+
+/** Every rain ring of one puddle in one mesh, each ring's fade in its vertices' alpha. */
+interface RippleLayer {
+  mesh: THREE.Mesh;
+  positions: Float32Array;
+  colors: Float32Array;
+  /** The ring's own vertices (flat, radius 1), and how many. */
+  base: ArrayLike<number>;
+  vertices: number;
+  /** The rings' height. */
+  y: number;
+}
+
 interface Ripple {
-  ring: THREE.Mesh;
+  layer: RippleLayer;
+  /** Its place in the layer (two rings each: the drop's pair). */
+  slot: number;
   puddle: ElectricPuddleDefinition;
   index: number;
   /** Seconds a ring takes to spread and fade, and where in that it starts. */
   period: number;
   phase: number;
   cycle: number;
+  /** Where the current drop landed. */
+  x: number;
+  z: number;
 }
+
+/** Vertices of an arc's ribbon, and of its wash (a square). */
+const RIBBON_VERTS = (PIECES + 1) * 2;
+const GLOW_VERTS = 4;
 
 /**
  * The electrified puddle and the cutoff lever, drawn.
@@ -96,7 +131,11 @@ export class ElectricPuddleView {
   public readonly group = new THREE.Group();
 
   private readonly arcs: Arc[] = [];
+  private readonly arcLayers: ArcLayer[] = [];
   private readonly ripples: Ripple[] = [];
+  private readonly rippleLayers: RippleLayer[] = [];
+  /** Which puddle (its index) each source is in. */
+  private readonly ownerIndex: number[] = [];
   /** The water's materials, for the slow shimmer. */
   private readonly waterMaterials: THREE.MeshStandardMaterial[] = [];
   /** The puddle the arc being laid belongs to. */
@@ -258,34 +297,19 @@ export class ElectricPuddleView {
           40,
         );
 
+        const layer = this.rippleLayer(puddle, index, drops, rippleGeometry);
+
         for (let k = 0; k < drops; k++) {
-          const ring = new THREE.Mesh(
-            rippleGeometry,
-            new THREE.MeshBasicMaterial({
-              color: 0xa9bdd2,
-              transparent: true,
-              opacity: 0,
-              depthWrite: false,
-              polygonOffset: true,
-              polygonOffsetFactor: -4,
-              polygonOffsetUnits: -4,
-            }),
-          );
-
-          // A second, smaller ring inside the first: a drop's ripple is a pair.
-          const inner = new THREE.Mesh(rippleGeometry, ring.material);
-
-          inner.scale.setScalar(0.55);
-          ring.add(inner);
-          ring.visible = false;
-          this.group.add(ring);
           this.ripples.push({
-            ring,
+            layer,
+            slot: k,
             puddle,
             index,
             period: 0.7 + 0.6 * hash(k, 21 + index),
             phase: hash(k, 22 + index) * 10,
             cycle: -1,
+            x: puddle.x,
+            z: puddle.z,
           });
         }
       }
@@ -343,64 +367,24 @@ export class ElectricPuddleView {
         this.group.add(cable, bare);
         this.sources.push(at);
         this.owner.push(puddle);
+        this.ownerIndex.push(index);
       }
     });
 
     this.source = this.sources[0];
+    // (Its vertices are copied into the rain layers.)
+    rippleGeometry.dispose();
 
-    // The pooled arcs: each a flat ribbon on the water, and a glow under it.
+    // The pooled arcs: each a flat ribbon on the water, and a glow under it,
+    // drawn in its puddle's layer.
+    for (const puddle of puddles) {
+      this.arcLayers.push(this.arcLayer(puddle));
+    }
+
     for (let k = 0; k < ARCS; k++) {
-      const positions = new Float32Array((PIECES + 1) * 2 * 3);
-      const ribbonGeometry = new THREE.BufferGeometry();
-      const index: number[] = [];
-
-      for (let i = 0; i < PIECES; i++) {
-        const a = i * 2;
-
-        index.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
-      }
-
-      ribbonGeometry.setAttribute(
-        "position",
-        new THREE.BufferAttribute(positions, 3),
-      );
-      ribbonGeometry.setIndex(index);
-
-      const ribbon = new THREE.Mesh(
-        ribbonGeometry,
-        new THREE.MeshBasicMaterial({
-          color: 0x86b2ff,
-          transparent: true,
-          opacity: 0,
-          depthWrite: false,
-          blending: THREE.AdditiveBlending,
-          side: THREE.DoubleSide,
-        }),
-      );
-      const glow = new THREE.Mesh(
-        new THREE.PlaneGeometry(1, 1),
-        new THREE.MeshBasicMaterial({
-          map: this.glowMap,
-          color: 0x4f86e8,
-          transparent: true,
-          opacity: 0,
-          depthWrite: false,
-          blending: THREE.AdditiveBlending,
-          polygonOffset: true,
-          polygonOffsetFactor: -3,
-          polygonOffsetUnits: -3,
-        }),
-      );
-
-      ribbon.frustumCulled = false;
-      ribbon.visible = false;
-      glow.rotation.x = -Math.PI / 2;
-      glow.visible = false;
-      this.group.add(ribbon, glow);
       this.arcs.push({
-        ribbon,
-        positions,
-        glow,
+        slot: k,
+        puddle: 0,
         start: -9,
         length: 0,
         next: k * 0.11,
@@ -536,6 +520,188 @@ export class ElectricPuddleView {
     this.markMeshes.push(paint, grip);
   }
 
+  /**
+   * One puddle's rain rings as one mesh: `drops` pairs of `ring` (the outer
+   * ring and the smaller inner one), placed and faded every frame. Its bounds
+   * are the puddle's, centred just over its water, so it is drawn after it.
+   */
+  private rippleLayer(
+    puddle: ElectricPuddleDefinition,
+    index: number,
+    drops: number,
+    ring: THREE.BufferGeometry,
+  ): RippleLayer {
+    const base = ring.getAttribute("position").array;
+    const vertices = ring.getAttribute("position").count;
+    const ringIndex = ring.index!.array;
+    const rings = drops * 2;
+    const positions = new Float32Array(rings * vertices * 3);
+    // White (the material gives the colour), and clear until a drop lands.
+    const colors = new Float32Array(rings * vertices * 4).fill(1);
+    const indices: number[] = [];
+
+    for (let v = 3; v < colors.length; v += 4) {
+      colors[v] = 0;
+    }
+
+    for (let r = 0; r < rings; r++) {
+      for (let i = 0; i < ringIndex.length; i++) {
+        indices.push(r * vertices + ringIndex[i]);
+      }
+    }
+
+    const geometry = new THREE.BufferGeometry();
+    const y = puddle.y + 0.018 + index * 0.001;
+
+    geometry.setAttribute(
+      "position",
+      new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage),
+    );
+    geometry.setAttribute(
+      "color",
+      new THREE.BufferAttribute(colors, 4).setUsage(THREE.DynamicDrawUsage),
+    );
+    geometry.setIndex(indices);
+    geometry.boundingSphere = new THREE.Sphere(
+      new THREE.Vector3(puddle.x, y, puddle.z),
+      Math.hypot(puddle.rx, puddle.rz) + RIPPLE_REACH,
+    );
+
+    const mesh = new THREE.Mesh(
+      geometry,
+      new THREE.MeshBasicMaterial({
+        color: 0xa9bdd2,
+        transparent: true,
+        vertexColors: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -4,
+        polygonOffsetUnits: -4,
+      }),
+    );
+
+    this.group.add(mesh);
+
+    const layer = { mesh, positions, colors, base, vertices, y };
+
+    this.rippleLayers.push(layer);
+
+    return layer;
+  }
+
+  /**
+   * One puddle's arcs as two meshes: every arc's ribbon in one, every wash in
+   * the other (`ARCS` slots each), lit by their vertices' alpha. Their bounds
+   * are the puddle's, centred over its water, so they are drawn after it.
+   */
+  private arcLayer(puddle: ElectricPuddleDefinition): ArcLayer {
+    const reach = Math.hypot(puddle.rx, puddle.rz) + 1;
+    const make = (
+      vertices: number,
+      faces: (base: number) => number[],
+      y: number,
+      material: THREE.Material,
+      uvs?: Float32Array,
+    ): { mesh: THREE.Mesh; pos: Float32Array; col: Float32Array } => {
+      const pos = new Float32Array(ARCS * vertices * 3);
+      const col = new Float32Array(ARCS * vertices * 4).fill(1);
+      const indices: number[] = [];
+
+      for (let v = 3; v < col.length; v += 4) {
+        col[v] = 0;
+      }
+
+      for (let k = 0; k < ARCS; k++) {
+        indices.push(...faces(k * vertices));
+      }
+
+      const geometry = new THREE.BufferGeometry();
+
+      geometry.setAttribute(
+        "position",
+        new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage),
+      );
+      geometry.setAttribute(
+        "color",
+        new THREE.BufferAttribute(col, 4).setUsage(THREE.DynamicDrawUsage),
+      );
+
+      if (uvs) {
+        geometry.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+      }
+
+      geometry.setIndex(indices);
+      geometry.boundingSphere = new THREE.Sphere(
+        new THREE.Vector3(puddle.x, y, puddle.z),
+        reach,
+      );
+
+      const mesh = new THREE.Mesh(geometry, material);
+
+      mesh.visible = false;
+      this.group.add(mesh);
+
+      return { mesh, pos, col };
+    };
+
+    // (The wash first: drawn under the ribbon, as before.)
+    const glowUv = new Float32Array(ARCS * GLOW_VERTS * 2);
+
+    for (let k = 0; k < ARCS; k++) {
+      glowUv.set([0, 1, 1, 1, 0, 0, 1, 0], k * GLOW_VERTS * 2);
+    }
+
+    const glow = make(
+      GLOW_VERTS,
+      (b) => [b, b + 2, b + 1, b + 2, b + 3, b + 1],
+      puddle.y + 0.02,
+      new THREE.MeshBasicMaterial({
+        map: this.glowMap,
+        color: 0x4f86e8,
+        transparent: true,
+        vertexColors: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
+      }),
+      glowUv,
+    );
+    const ribbon = make(
+      RIBBON_VERTS,
+      (b) => {
+        const out: number[] = [];
+
+        for (let i = 0; i < PIECES; i++) {
+          const a = b + i * 2;
+
+          out.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+        }
+
+        return out;
+      },
+      puddle.y + 0.026,
+      new THREE.MeshBasicMaterial({
+        color: 0x86b2ff,
+        transparent: true,
+        vertexColors: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      }),
+    );
+
+    return {
+      ribbon: ribbon.mesh,
+      ribbonPos: ribbon.pos,
+      ribbonCol: ribbon.col,
+      glow: glow.mesh,
+      glowPos: glow.pos,
+      glowCol: glow.col,
+    };
+  }
+
   /** Shows the lever thrown or not, and the lamp's colour. */
   private setLive(live: boolean): void {
     this.handle.rotation.z = live ? Math.PI * 0.85 : -0.15;
@@ -594,6 +760,7 @@ export class ElectricPuddleView {
     const pick = Math.floor(hash(s, 7) * this.sources.length);
 
     this.puddle = this.owner[pick];
+    arc.puddle = this.ownerIndex[pick];
 
     if (hash(s, 8) < 0.25) {
       this.source = this.sources[pick];
@@ -621,6 +788,9 @@ export class ElectricPuddleView {
     const nx = -dz / len;
     const nz = dx / len;
 
+    const layer = this.arcLayers[arc.puddle];
+    const ribbonAt = arc.slot * RIBBON_VERTS * 3;
+
     for (let i = 0; i <= PIECES; i++) {
       const t = i / PIECES;
       // A gentle wander (an arc, not a crack), eased to nothing at both ends.
@@ -631,24 +801,32 @@ export class ElectricPuddleView {
       const half = 0.017 * (1 - 0.5 * t);
       const y = this.puddle.y + 0.026;
 
-      arc.positions.set([x - nx * half, y, z - nz * half], i * 6);
-      arc.positions.set([x + nx * half, y, z + nz * half], i * 6 + 3);
+      layer.ribbonPos.set([x - nx * half, y, z - nz * half], ribbonAt + i * 6);
+      layer.ribbonPos.set(
+        [x + nx * half, y, z + nz * half],
+        ribbonAt + i * 6 + 3,
+      );
     }
 
     (
-      arc.ribbon.geometry.getAttribute("position") as THREE.BufferAttribute
+      layer.ribbon.geometry.getAttribute("position") as THREE.BufferAttribute
     ).needsUpdate = true;
-    arc.ribbon.geometry.computeBoundingSphere();
 
-    // The wash on the water sits under the middle of the arc.
+    // The wash on the water sits under the middle of the arc: a square of
+    // side `size` lying flat (as the plane turned face up was).
     const size = 0.7 + len * 1.6;
+    const cx = this.source.x + dx * 0.5;
+    const cy = this.puddle.y + 0.02;
+    const cz = this.source.z + dz * 0.5;
+    const h = size / 2;
 
-    arc.glow.position.set(
-      this.source.x + dx * 0.5,
-      this.puddle.y + 0.02,
-      this.source.z + dz * 0.5,
+    layer.glowPos.set(
+      [cx - h, cy, cz - h, cx + h, cy, cz - h, cx - h, cy, cz + h, cx + h, cy, cz + h],
+      arc.slot * GLOW_VERTS * 3,
     );
-    arc.glow.scale.set(size, size, 1);
+    (
+      layer.glow.geometry.getAttribute("position") as THREE.BufferAttribute
+    ).needsUpdate = true;
   }
 
   /** The brightness of a flash `age` seconds into its `length`: a fast rise, a stutter, a fall. */
@@ -688,16 +866,56 @@ export class ElectricPuddleView {
           z = r.puddle.z + (z - r.puddle.z) * 0.8;
         }
 
-        r.ring.position.set(x, r.puddle.y + 0.018 + r.index * 0.001, z);
+        r.x = x;
+        r.z = z;
       }
 
       const fade = (1 - age) * (1 - age);
       const size = Math.max(age * RIPPLE_REACH, 0.001);
+      const alpha = fade > 0.02 && age > 0.02 ? 0.5 * fade : 0;
+      const { positions, colors, base, vertices, y } = r.layer;
 
-      r.ring.visible = fade > 0.02 && age > 0.02;
-      r.ring.scale.set(size, 1, size);
-      (r.ring.material as THREE.MeshBasicMaterial).opacity = 0.5 * fade;
+      // The ring, and a second, smaller one inside it: a drop's ripple is a pair.
+      for (let pair = 0; pair < 2; pair++) {
+        const scale = pair === 0 ? size : size * 0.55;
+        const from = (r.slot * 2 + pair) * vertices;
+
+        for (let i = 0; i < vertices; i++) {
+          const o = (from + i) * 3;
+
+          positions[o] = r.x + base[i * 3] * scale;
+          positions[o + 1] = y + base[i * 3 + 1];
+          positions[o + 2] = r.z + base[i * 3 + 2] * scale;
+          colors[(from + i) * 4 + 3] = alpha;
+        }
+      }
     }
+
+    for (const layer of this.rippleLayers) {
+      const geometry = layer.mesh.geometry;
+
+      (geometry.getAttribute("position") as THREE.BufferAttribute).needsUpdate =
+        true;
+      (geometry.getAttribute("color") as THREE.BufferAttribute).needsUpdate =
+        true;
+    }
+  }
+
+  /** Sets one arc's brightness in every puddle's layer (dark in all but its own). */
+  private lightArc(arc: Arc, e: number): void {
+    this.arcLayers.forEach((layer, p) => {
+      const a = p === arc.puddle ? e : 0;
+      const ribbonAt = arc.slot * RIBBON_VERTS;
+      const glowAt = arc.slot * GLOW_VERTS;
+
+      for (let i = 0; i < RIBBON_VERTS; i++) {
+        layer.ribbonCol[(ribbonAt + i) * 4 + 3] = 0.95 * a;
+      }
+
+      for (let i = 0; i < GLOW_VERTS; i++) {
+        layer.glowCol[(glowAt + i) * 4 + 3] = 0.5 * a;
+      }
+    });
   }
 
   /** Draws the current state (`time` in seconds). */
@@ -736,18 +954,33 @@ export class ElectricPuddleView {
       });
     }
 
+    const lit = this.arcLayers.map(() => false);
+
     for (const arc of this.arcs) {
       const e = this.envelope(time - arc.start, arc.length) * this.level;
       const on = e > 0.01;
 
-      arc.ribbon.visible = on;
-      arc.glow.visible = on;
+      this.lightArc(arc, on ? e : 0);
 
       if (on) {
-        (arc.ribbon.material as THREE.MeshBasicMaterial).opacity = 0.95 * e;
-        (arc.glow.material as THREE.MeshBasicMaterial).opacity = 0.5 * e;
+        lit[arc.puddle] = true;
       }
     }
+
+    // (A puddle with no arc lit draws nothing of them.)
+    this.arcLayers.forEach((layer, p) => {
+      layer.ribbon.visible = lit[p];
+      layer.glow.visible = lit[p];
+
+      if (lit[p]) {
+        (
+          layer.ribbon.geometry.getAttribute("color") as THREE.BufferAttribute
+        ).needsUpdate = true;
+        (
+          layer.glow.geometry.getAttribute("color") as THREE.BufferAttribute
+        ).needsUpdate = true;
+      }
+    });
   }
 
   public dispose(): void {
@@ -757,18 +990,17 @@ export class ElectricPuddleView {
 
     (this.waters[0].material as THREE.Material).dispose();
 
-    for (const arc of this.arcs) {
-      arc.ribbon.geometry.dispose();
-      (arc.ribbon.material as THREE.Material).dispose();
-      arc.glow.geometry.dispose();
-      (arc.glow.material as THREE.Material).dispose();
+    for (const layer of this.arcLayers) {
+      for (const mesh of [layer.ribbon, layer.glow]) {
+        mesh.geometry.dispose();
+        (mesh.material as THREE.Material).dispose();
+      }
     }
 
-    for (const r of this.ripples) {
-      (r.ring.material as THREE.Material).dispose();
+    for (const layer of this.rippleLayers) {
+      layer.mesh.geometry.dispose();
+      (layer.mesh.material as THREE.Material).dispose();
     }
-
-    this.ripples[0]?.ring.geometry.dispose();
 
     for (const m of this.markMeshes) m.geometry.dispose();
 
