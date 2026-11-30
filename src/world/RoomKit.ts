@@ -217,7 +217,12 @@ export function extinguisher(
   }
 }
 
-/** A hazard-style warning sign on a wall: a pale plate with a dark triangle. */
+/**
+ * A hazard-style warning sign on a wall: a pale plate with a dark triangle (a
+ * dark diamond on the plate, its top corner covered by a tab of the plate's
+ * paint laid over it, a few millimetres proud of it so the two never share
+ * a depth and flicker).
+ */
 export function warningSign(
   p: Pieces,
   x: number,
@@ -241,7 +246,7 @@ export function warningSign(
       0,
       Math.PI / 4,
     );
-    p.box(x, y + 0.08, z + sign * 0.014, 0.04, 0.05, 0.006, color);
+    p.box(x, y + 0.08, z + sign * 0.021, 0.04, 0.05, 0.006, color);
   } else {
     p.box(x + sign * 0.006, y, z, 0.012, 0.3, 0.3, color);
     p.box(
@@ -256,7 +261,7 @@ export function warningSign(
       0,
       Math.PI / 4,
     );
-    p.box(x + sign * 0.014, y + 0.08, z, 0.006, 0.05, 0.04, color);
+    p.box(x + sign * 0.021, y + 0.08, z, 0.006, 0.05, 0.04, color);
   }
 }
 
