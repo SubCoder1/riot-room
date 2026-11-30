@@ -9,6 +9,7 @@ import {
   GRENADE_PROFILE,
   MOLOTOV_PROFILE,
   SMOKE_PROFILE,
+  groundUnder,
   impactInStep,
   launchThrowable,
   stepThrowable,
@@ -285,6 +286,8 @@ export class ProjectileSystem {
     const point = this.impact.point;
     const delta = this.step.subVectors(item.position, this.before);
     const normal = this.normal.set(0, 0, 0);
+    // Resting on the ground here: the centre one radius over it.
+    const floorY = groundUnder(this.world, point.x, point.z) + radius;
 
     // Which axis of the step was stopped: the surface faces back along it.
     for (const axis of ["x", "y", "z"] as const) {
@@ -298,7 +301,7 @@ export class ProjectileSystem {
       this.probe[axis] += move;
 
       const blocked =
-        (axis === "y" && point.y + move <= radius) ||
+        (axis === "y" && point.y + move <= floorY) ||
         this.world.clearFraction(point, this.probe) < 1;
 
       if (blocked) {
@@ -317,9 +320,9 @@ export class ProjectileSystem {
 
     // Out of the surface, and under full gravity from here on. (The floor's
     // impact point is already the centre's height: only scenery needs the lift.)
-    if (normal.y > 0.7 && point.y <= radius + 1e-4) {
+    if (normal.y > 0.7 && point.y <= floorY + 1e-4) {
       item.position.copy(point);
-      item.position.y = radius + 0.002;
+      item.position.y = floorY + 0.002;
     } else {
       item.position.copy(point).addScaledVector(normal, radius + 0.01);
     }

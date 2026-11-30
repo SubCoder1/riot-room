@@ -55,6 +55,16 @@ export interface ThrowWorld {
    * on a real surface; without it the floor (0) is assumed.
    */
   surfaceY?(x: number, z: number, fromY: number): number;
+  /**
+   * Height of the bare ground at (x, z): 0, or lower where the ground floor
+   * is sunk (the Ruins chamber). Without it the ground is at 0 everywhere.
+   */
+  groundY?(x: number, z: number): number;
+}
+
+/** The ground under (x, z) in `world` (0 where it does not say). */
+export function groundUnder(world: ThrowWorld, x: number, z: number): number {
+  return world.groundY ? world.groundY(x, z) : 0;
 }
 
 export interface ThrowBody {
@@ -102,7 +112,6 @@ export interface ThrowImpact {
   fraction: number;
 }
 
-const FLOOR = 0;
 const from = new THREE.Vector3();
 
 /**
@@ -119,7 +128,11 @@ export function impactInStep(
 
   let fraction = world.clearFraction(from, body.position);
 
-  const floorY = FLOOR + (body.profile ?? GRENADE_PROFILE).radius;
+  // (The ground where the step ends: over the sunk chamber it is below 0,
+  // and a throw into it falls to its floor, not to the old ground's level.)
+  const floorY =
+    groundUnder(world, body.position.x, body.position.z) +
+    (body.profile ?? GRENADE_PROFILE).radius;
 
   if (body.position.y <= floorY) {
     const drop = before.y - body.position.y;

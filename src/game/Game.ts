@@ -289,6 +289,8 @@ export class Game {
       ),
     // Fires and landed bottles come to rest on real surfaces, not in mid-air.
     surfaceY: (x, z, fromY) => this.collision.groundHeight(x, z, fromY),
+    // The bare ground (lower over the sunk Ruins chamber).
+    groundY: (x, z) => this.collision.groundBase(x, z),
   };
   private readonly projectiles: ProjectileSystem;
   private readonly fires: FireSystem;
