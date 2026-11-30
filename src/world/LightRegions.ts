@@ -462,7 +462,8 @@ ${glsl}`;
     begin = begin.replace(
       sky,
       `${sky}
-		directLight.color *= lrSky( lrInRoom );`,
+		directLight.color *= lrSky( lrInRoom );
+		directLight.visible = directLight.visible && directLight.color != vec3( 0.0 );`,
     );
   }
 
@@ -480,10 +481,25 @@ ${glsl}`;
       begin = begin.replace(
         info,
         `${info}
-		directLight.color *= lrAllow( ${light}.decay, lrInRoom, lrAtDoor, ${light}.position );`,
+		// (Out of its reach or its cone, its colour is nil already: no need to ask.)
+		if ( directLight.visible ) directLight.color *= lrAllow( ${light}.decay, lrInRoom, lrAtDoor, ${light}.position );
+		directLight.visible = directLight.visible && directLight.color != vec3( 0.0 );`,
       );
     }
   }
+
+  // A lamp that gives this pixel no light (out of its reach or its cone, in
+  // another room, or switched off) is skipped: its shadow map is not read
+  // (the shadow lookups already ask `visible`) and its lighting is not worked
+  // out. Every term of that lighting is scaled by the lamp's colour, so a lamp
+  // whose colour here is nil added exactly nothing; with some forty-seven
+  // lamps on the map, every pixel worked them all out.
+  const direct =
+    "RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );";
+
+  begin = begin
+    .split(direct)
+    .join(`if ( directLight.visible ) ${direct}`);
 
   chunks.lights_fragment_begin = begin;
 }
