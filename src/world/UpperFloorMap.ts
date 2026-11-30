@@ -46,6 +46,7 @@ import {
   CEILING_SLAB_COVER_TOP,
   CEILING_SLAB_ID,
 } from "./CeilingSlab";
+import { layerCables } from "./CableLayering";
 import { furnishPowerFeeds } from "./PowerFeeds";
 import { furnishRoofWiring } from "./RoofWiring";
 import { DECK_SHIFT, furnishDeckService, furnishPowerGrid } from "./PowerGrid";
@@ -1931,6 +1932,10 @@ function createUpperFloor(): ArenaLayout {
       map.addShotBlocksAlong(pile.id, pile.baseY, pile.elements);
     }
   }
+
+  // Last of all: where two drawn cables meet, one lies over the other
+  // instead of passing through it (see CableLayering).
+  layerCables(layout);
 
   // The one spawn area is the north-west yard, on the ground floor: two fixed
   // spots on the open stretch between its stairs, its cover and its lamp post,
