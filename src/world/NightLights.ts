@@ -58,19 +58,6 @@ export const EXTRA_LAMPS: LightDefinition[] = [
     intensity: 34,
     distance: 11,
   },
-  // The Power Room's emergency lamp (red): it comes on when the interior
-  // circuit goes dark and is out while the generator runs (see
-  // PowerCircuits.EMERGENCY_LAMPS). A restrained pool over the switchgear and
-  // the generator's panel, not a lit room.
-  {
-    id: "emergency-power-room",
-    x: 6.0,
-    y: 7.2,
-    z: -21.4,
-    color: LAMP.red,
-    intensity: 17,
-    distance: 5.5,
-  },
   // The Ruins' chamber (see RuinsChamber): three lamps (the rail holds 34 in
   // all), one over the hall and vestibule, one in the extension, one at
   // the far end; no shadows (the room's light

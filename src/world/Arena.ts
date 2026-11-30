@@ -25,7 +25,6 @@ import { createRain } from "./Rain";
 import {
   circuitLit,
   circuitOfLamp,
-  emergencyCircuitOf,
   type Circuit,
 } from "./PowerCircuits";
 import { ARENA_LAYOUT } from "./UpperFloorMap";
@@ -72,8 +71,6 @@ export class Arena {
   private readonly circuitLamps: Array<{
     id: string;
     circuit: Circuit;
-    /** An emergency lamp: lit while its circuit is out. */
-    invert: boolean;
     light: THREE.Light;
     base: THREE.Color;
     glow: THREE.Object3D | null;
@@ -181,8 +178,7 @@ export class Arena {
   /** The lamps on each circuit, found once the night's lamps are built. */
   private registerCircuitLamps(lights: ReadonlyArray<{ id: string }>): void {
     for (const { id } of lights) {
-      const emergency = emergencyCircuitOf(id);
-      const circuit = circuitOfLamp(id) ?? emergency;
+      const circuit = circuitOfLamp(id);
       const light = this.group.getObjectByName(id);
 
       if (!circuit || !(light instanceof THREE.Light)) {
@@ -192,15 +188,13 @@ export class Arena {
       this.circuitLamps.push({
         id,
         circuit,
-        invert: emergency !== null,
         light,
         base: light.color.clone(),
         glow: this.group.getObjectByName(`glow-${id}`) ?? null,
         rainBase: this.lampColours.get(id)?.clone() ?? null,
-        // (An emergency lamp starts out: the circuits start on.)
         applied: 1,
-        level: emergency !== null ? 0 : 1,
-        shown: emergency !== null ? 0 : 1,
+        level: 1,
+        shown: 1,
       });
     }
   }
@@ -217,11 +211,7 @@ export class Arena {
     const running = (c: Circuit): boolean => this.circuitTarget[c] === 1;
 
     for (const lamp of this.circuitLamps) {
-      const target = lamp.invert
-        ? 1 - this.circuitTarget[lamp.circuit]
-        : circuitLit(lamp.circuit, running)
-          ? 1
-          : 0;
+      const target = circuitLit(lamp.circuit, running) ? 1 : 0;
 
       if (lamp.level !== target) {
         const step = dt / Arena.FADE;

@@ -39,7 +39,7 @@ describe("The two lighting circuits", () => {
       }
     }
 
-    // Emergency and equipment indicators stay on whatever happens.
+    // The Ruins' indicators stay on whatever happens.
     expect(circuitOfLamp("indicator-ruins-pit")).toBeNull();
     expect(isIndependentLamp("indicator-ruins-pit")).toBe(true);
   });
@@ -251,8 +251,6 @@ describe("The lamps follow their circuit", () => {
     ruins.forEach((id, i) => {
       expect(brightness(id), id).toBeCloseTo(ruinsBefore[i]);
     });
-    // The Power Room's red emergency lamp is on instead.
-    expect(arena.lampLevelOf("emergency-power-room")).toBe(1);
   });
 
   it("a halogen head goes black when its circuit is off (no white lens left)", () => {
