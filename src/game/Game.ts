@@ -57,6 +57,7 @@ import { SlabDebris } from "../vfx/SlabDebris";
 import { GeneratorView, generatorMarkId } from "../vfx/GeneratorView";
 import { GeneratorSmoke } from "../vfx/GeneratorSmoke";
 import { VenomBreach } from "../vfx/VenomBreach";
+import { VenomTank } from "../vfx/VenomTank";
 import { VenomVessels } from "../vfx/VenomVessels";
 import { FacilityMarkings } from "../world/FacilitySigns";
 import { FACILITY_BEACONS, FACILITY_SIGNS } from "../world/VenomFacility";
@@ -349,6 +350,8 @@ export class Game {
   private readonly venomVessels = new VenomVessels();
   /** The burst containment tube, its spill, the research corner's screens and paper. */
   private readonly venomBreach = new VenomBreach();
+  /** The whole containment tube beside it, full of Venom. */
+  private readonly venomTank = new VenomTank();
   /** The Ruins facility's printed signs and pulsing containment beacons. */
   private readonly facilityMarkings = new FacilityMarkings(
     FACILITY_SIGNS,
@@ -848,6 +851,7 @@ export class Game {
     this.arena.group.add(this.containerView.group);
     this.arena.group.add(this.venomVessels.group);
     this.arena.group.add(this.venomBreach.group);
+    this.arena.group.add(this.venomTank.group);
     // (The facility's signs are set out on the chamber's own floor, sunk in
     // the world.)
     this.facilityMarkings.group.position.y = CHAMBER_FLOOR;
@@ -876,6 +880,7 @@ export class Game {
       this.venomVessels.workLight,
       this.venomBreach.spillLight,
       this.venomBreach.deskLight,
+      this.venomTank.light,
     );
 
     // ----------------------------------------------------------
@@ -1036,6 +1041,7 @@ export class Game {
     this.updateMission(dt);
     this.venomVessels.update(dt);
     this.venomBreach.update(dt);
+    this.venomTank.update(dt);
     this.facilityMarkings.update(performance.now() / 1000);
 
     // Holding F guards. Sprinting wins only when it changes the
@@ -4580,6 +4586,7 @@ export class Game {
     this.containerView.dispose();
     this.venomVessels.dispose();
     this.venomBreach.dispose();
+    this.venomTank.dispose();
     this.facilityMarkings.dispose();
     this.searchBar?.remove();
     this.hangingTubes.dispose();

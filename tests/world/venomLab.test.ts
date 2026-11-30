@@ -11,6 +11,7 @@ import {
   LAB_DRUMS,
   LAB_MONITORS,
   LAB_PRINTS,
+  LAB_TANK_BODY,
   LAB_TUBE,
 } from "../../src/world/VenomLab";
 import { distanceTo, walkField } from "./nav";
@@ -40,10 +41,38 @@ describe("The Ruins chamber's experimentation wing", () => {
       { minX: 33.9, maxX: 36.0, minZ: -4.6, maxZ: 3.4 },
     ];
 
-    for (const b of lab) {
+    // (The whole tube stands in the west half on purpose, beside the burst
+    // one: the ways past it are checked below and in the reachability test.)
+    const isTank = (b: (typeof lab)[number]): boolean =>
+      LAB_TANK_BODY.some(
+        (t) =>
+          Math.abs(b.minX - t.minX) < 1e-6 &&
+          Math.abs(b.maxX - t.maxX) < 1e-6 &&
+          Math.abs(b.minZ - t.minZ) < 1e-6 &&
+          Math.abs(b.maxZ - t.maxZ) < 1e-6,
+      );
+    const tank = lab.filter(isTank);
+
+    expect(tank.length).toBe(LAB_TANK_BODY.length);
+
+    for (const b of lab.filter((b) => !isTank(b))) {
       for (const zone of open) {
         expect(gap(b, zone) > 0, b.id).toBe(true);
       }
+    }
+
+    // A body's width (and a little) past the whole tube on its east, between
+    // it and the burst one, and the wing south of it (z 2.5 up) clear.
+    const burst = {
+      minX: LAB_TUBE.x - 0.9,
+      maxX: LAB_TUBE.x + 0.9,
+      minZ: LAB_TUBE.z - 0.9,
+      maxZ: LAB_TUBE.z + 0.9,
+    };
+
+    for (const b of tank) {
+      expect(gap(b, burst)).toBeGreaterThan(1.2);
+      expect(b.maxZ).toBeLessThan(2.5);
     }
 
     // The tube stands between the halves, on the column line.

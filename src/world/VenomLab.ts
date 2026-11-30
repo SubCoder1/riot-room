@@ -64,6 +64,53 @@ export const LAB_TUBE = {
 } as const;
 
 /**
+ * The second containment tube, the burst one's twin on the same main, west of
+ * it: whole, sealed and full of Venom (VenomTank draws its glass and the
+ * fluid). It stands clear of the spill and the trail (north-west of the burst
+ * one) and of the desk (south of it), with the way round it on the west open.
+ */
+export const LAB_TANK = {
+  /**
+   * Between the column stump and the burst tube, with a way past it on both
+   * sides, and north of the wing (z 2.5 to 3.4: the way from the hall to the
+   * desk, the board and the rack's front), which stays open.
+   */
+  x: 29.25,
+  /** North of the hall's main (z 2.6), which feeds it through its neck. */
+  z: 1.2,
+  r: LAB_TUBE.r,
+  base: LAB_TUBE.base,
+  top: LAB_TUBE.top,
+  plinth: LAB_TUBE.plinth,
+  collar: LAB_TUBE.collar,
+  capY: LAB_TUBE.capY,
+  /** The Venom's surface: a hand's breadth under the top ring. */
+  fill: LAB_TUBE.top - 0.22,
+  /** The sparger ring on its floor the bubbles rise from (radius). */
+  sparger: 0.42,
+  /** Which way its back (the spine) faces: south, away from the room. */
+  back: Math.PI / 2,
+} as const;
+
+/** The whole tube's footprint (round it), in the chamber's own terms. */
+export const LAB_TANK_BOX = {
+  minX: LAB_TANK.x - 0.95,
+  maxX: LAB_TANK.x + 0.95,
+  minZ: LAB_TANK.z - 0.95,
+  maxZ: LAB_TANK.z + 0.95,
+  top: LAB_TANK.top + 0.3,
+} as const;
+
+/**
+ * Its body's boxes: a cross of two round the round plinth (so the corners of
+ * one square box round it do not close the ways past it).
+ */
+export const LAB_TANK_BODY = [
+  { ...LAB_TANK_BOX, minZ: LAB_TANK.z - 0.6, maxZ: LAB_TANK.z + 0.6 },
+  { ...LAB_TANK_BOX, minX: LAB_TANK.x - 0.6, maxX: LAB_TANK.x + 0.6 },
+] as const;
+
+/**
  * Where the tube's glass is gone, at angle `a` (round the tube, as `breach`)
  * and `y` metres up the glass from its foot: the breach (from near its foot
  * to a little over a big man's head: the tall glass above it is cracked but
@@ -641,6 +688,183 @@ function wheel(p: Pieces, x: number, y: number, z: number, a: number): void {
   );
 }
 
+/**
+ * The whole tube (LAB_TANK), in the chamber's own terms: the burst one's twin,
+ * every part of it where it was built. A plinth with its hazard band and bolt
+ * ring, the collar, six straight posts and five whole bands, the top ring with
+ * every bolt, the cap square on its mounts and the neck up into the hall's
+ * main. Inside, the spine at its back with its restraints open and empty, two
+ * feed hoses down from the cap, and the sparger ring on its floor that keeps
+ * the Venom stirring. On the plinth's front: a sample valve, a gauge reading
+ * normal and a level tag. Its body's box is LAB_TANK_BOX. VenomTank draws the
+ * glass and the Venom in it.
+ */
+function furnishVenomTank(p: Pieces): void {
+  const random = rng(7311);
+  const T = LAB_TANK;
+  const ring = (a: number, r: number, y: number): V3 => [
+    T.x + Math.cos(a) * r,
+    y,
+    T.z + Math.sin(a) * r,
+  ];
+  const pr = T.plinth.r;
+  /** The side toward the room (north), where its fittings face. */
+  const front = T.back + Math.PI;
+
+  // ---- The plinth: the foot ring, the drum, its rim, the hazard band (worn
+  // in only a few places) and the bolts round its top.
+  p.post(T.x, 0, T.z, 0.05, pr * 2 + 0.08, RUST_DEEP);
+  p.post(T.x, 0.05, T.z, T.plinth.h - 0.05, pr * 2, PLINTH);
+  p.post(T.x, T.plinth.h - 0.03, T.z, 0.03, pr * 2 + 0.03, FRAME);
+
+  for (let k = 0; k < 30; k++) {
+    if (random() < 0.1) continue;
+
+    onRound(
+      p,
+      T.x,
+      T.z,
+      pr,
+      (k / 30) * Math.PI * 2,
+      0.14,
+      ((Math.PI * 2 * pr) / 30) * 0.98,
+      0.09,
+      k % 2 ? BLACK : HAZARD,
+    );
+  }
+
+  for (let k = 0; k < 16; k++) {
+    const [x, , z] = ring((k / 16) * Math.PI * 2 + 0.1, pr - 0.07, 0);
+
+    p.post(x, T.plinth.h, z, 0.03, 0.045, k % 7 ? STEEL_BARE : RUST);
+  }
+
+  for (const a of [0.9, 2.3, 3.9, 5.2]) {
+    onRound(p, T.x, T.z, pr, a, 0.08, 0.03, 0.2, RUST_DEEP, 0.006);
+  }
+
+  // ---- The collar, the top ring and the cap, all square; the neck up into
+  // the main, with its flange.
+  p.post(T.x, T.plinth.h, T.z, 0.12, T.collar * 2, STEEL);
+  p.post(T.x, T.plinth.h + 0.1, T.z, 0.025, T.collar * 2 + 0.03, FRAME);
+  p.bar(T.x, T.top + 0.06, T.z, 0.12, T.collar * 2, STEEL, 0, Math.PI / 2);
+  p.bar(T.x, T.capY + 0.05, T.z, 0.1, 1.5, FRAME, 0, Math.PI / 2);
+  p.bar(T.x, T.capY + 0.13, T.z, 0.07, 1.1, STEEL, 0, Math.PI / 2);
+  p.bar(T.x, T.capY + 0.19, T.z, 0.06, 0.6, STEEL_DARK, 0, Math.PI / 2);
+  // (The main's axis is 0.2 over its underside, at z 2.6: the neck rises to
+  // it and turns along into its side, flanged at both ends.)
+  {
+    const axisY = MAIN_UNDER + 0.2;
+    const mainSide = 2.6 - 0.2;
+
+    p.post(T.x, T.capY + 0.2, T.z, 0.03, 0.34, RUST);
+    seg(p, [T.x, T.capY + 0.22, T.z], [T.x, axisY, T.z], 0.2, STEEL);
+    p.bar(T.x, axisY, T.z, 0.28, 0.28, STEEL);
+    seg(p, [T.x, axisY, T.z], [T.x, axisY, mainSide], 0.2, STEEL);
+    p.bar(T.x, axisY, mainSide - 0.02, 0.04, 0.32, RUST, Math.PI / 2);
+  }
+
+  for (let k = 0; k < 14; k++) {
+    const [x, , z] = ring((k / 14) * Math.PI * 2, T.collar - 0.05, 0);
+
+    p.post(x, T.top + 0.12, z, 0.035, 0.04, k % 5 ? STEEL_BARE : RUST);
+  }
+
+  // ---- The frame: six posts, collar to top ring, bolted at their feet.
+  const Rp = T.r + 0.09;
+
+  for (let k = 0; k < 6; k++) {
+    const [x, , z] = ring(front + Math.PI / 6 + (k * Math.PI) / 3, Rp, 0);
+
+    p.post(x, T.base, z, T.top - T.base, 0.07, FRAME);
+    p.post(x, T.plinth.h + 0.12, z, 0.04, 0.11, STEEL_DARK);
+  }
+
+  // The bands round it, at the burst one's heights: all whole.
+  for (const y of [0.95, 1.5, 2.05, 2.75, T.top - 0.35]) {
+    const pts: V3[] = [];
+
+    for (let i = 0; i <= 40; i++) pts.push(ring((i / 40) * Math.PI * 2, Rp + 0.03, y));
+
+    run(p, pts, 0.05, STEEL_DARK, true);
+  }
+
+  // ---- Inside: the spine at its back, the restraints on it standing open
+  // (the yoke's cuffs, the waist band, the head brace), nobody in them.
+  const ux = -Math.cos(T.back);
+  const uz = -Math.sin(T.back);
+  const tx = -Math.sin(T.back);
+  const tz = Math.cos(T.back);
+  const spine = ring(T.back, 0.56, 0);
+  /** A point from the spine: `f` forward (into the tube), `s` sideways. */
+  const at = (f: number, s: number, y: number): V3 => [
+    spine[0] + ux * f + tx * s,
+    y,
+    spine[2] + uz * f + tz * s,
+  ];
+  /** An open cuff: most of a ring about (c), level, its gap toward `gap`. */
+  const cuff = (c: V3, r: number, gap: number, d = 0.03): void => {
+    const pts: V3[] = [];
+
+    for (let i = 0; i <= 10; i++) {
+      const t = gap + 0.6 + (i / 10) * (Math.PI * 2 - 1.2);
+
+      pts.push([c[0] + Math.cos(t) * r, c[1], c[2] + Math.sin(t) * r]);
+    }
+
+    run(p, pts, d, STEEL_BARE, true);
+  };
+
+  seg(p, at(0, 0, T.base), at(0, 0, T.top), 0.14, STEEL_DARK);
+  seg(p, at(-0.04, 0, T.base), at(-0.04, 0, T.top), 0.2, FRAME, false);
+  seg(p, at(0.1, -0.44, 1.98), at(0.1, 0.44, 1.98), 0.06, STEEL_DARK);
+  seg(p, at(0, 0, 1.98), at(0.1, 0, 1.98), 0.08, STEEL_DARK);
+  cuff(at(0.14, -0.44, 1.98), 0.075, front);
+  cuff(at(0.14, 0.44, 1.98), 0.075, front);
+  cuff(at(0.3, 0, 1.32), 0.3, front, 0.05);
+  cuff(at(0.3, -0.16, T.base + 0.06), 0.08, front);
+  cuff(at(0.3, 0.17, T.base + 0.06), 0.08, front);
+  seg(p, at(0, -0.1, 2.3), at(0.2, -0.1, 2.3), 0.03, STEEL_DARK);
+  seg(p, at(0, 0.1, 2.3), at(0.2, 0.1, 2.3), 0.03, STEEL_DARK);
+  cuff(at(0.3, 0, 2.3), 0.17, front, 0.035);
+
+  // Two feed hoses from the cap down to the head brace's back, hanging slack.
+  droop(p, at(0.12, -0.14, T.capY - 0.02), at(0.18, -0.1, 2.36), 0.06, 0.045, HOSE, 6);
+  droop(p, at(0.12, 0.14, T.capY - 0.02), at(0.18, 0.1, 2.36), 0.09, 0.045, HOSE, 6);
+
+  // The sparger: a perforated ring on the floor of the tube, its feed in
+  // through the collar at the back.
+  {
+    const pts: V3[] = [];
+
+    for (let i = 0; i <= 32; i++) {
+      pts.push(ring((i / 32) * Math.PI * 2, T.sparger, T.base + 0.04));
+    }
+
+    run(p, pts, 0.03, STEEL_DARK, true);
+    seg(p, ring(T.back + 0.5, T.sparger, T.base + 0.04), ring(T.back + 0.5, T.collar + 0.06, T.base + 0.04), 0.03, STEEL_DARK);
+  }
+
+  // ---- On the plinth's front: the sample valve (a stub with its wheel), a
+  // gauge on a short stem off the collar, a level tag and a hazard plate.
+  {
+    const [vx, , vz] = ring(front, pr + 0.06, 0);
+
+    seg(p, ring(front, pr - 0.05, 0.22), [vx, 0.22, vz], 0.05, STEEL);
+    wheel(p, vx + Math.cos(front) * 0.02, 0.22, vz + Math.sin(front) * 0.02, front);
+
+    const g = front + 0.45;
+    const [gx, , gz] = ring(g, T.collar + 0.09, 0);
+
+    seg(p, ring(g, T.collar - 0.02, T.plinth.h + 0.06), [gx, T.plinth.h + 0.06, gz], 0.025, STEEL_DARK);
+    seg(p, [gx, T.plinth.h + 0.06, gz], [gx, T.plinth.h + 0.3, gz], 0.025, STEEL_DARK);
+    gauge(p, gx + Math.cos(g) * 0.02, T.plinth.h + 0.36, gz + Math.sin(g) * 0.02, g);
+    onRound(p, T.x, T.z, pr, front - 0.4, 0.04, 0.16, 0.08, BEIGE);
+    onRound(p, T.x, T.z, pr, front - 0.4, 0.06, 0.1, 0.012, BLACK, 0.007);
+    onRound(p, T.x, T.z, T.collar, front - 0.35, T.plinth.h + 0.02, 0.18, 0.08, HAZARD, 0.004);
+  }
+}
+
 /** A red chemical drum: the usual steel drum, worn, its rims rusted. */
 function redDrum(p: Pieces, x: number, z: number): void {
   drum(p, x, z, DRUM_RED);
@@ -1062,6 +1286,12 @@ export function furnishVenomLab(map: MapBuilder): void {
       frame: tubeFrame(),
     });
   }
+
+  // ================================================ the whole tube, full
+  // Sealed glass full of Venom: it stops a body and a shot over its whole
+  // drum, plinth to cap.
+  furnishVenomTank(p);
+  for (const b of LAB_TANK_BODY) boxes.push({ ...b, exact: true });
 
   // ================================================== the feed main
   // From the facility's upstream through the north wall, along the soffit

@@ -29,7 +29,7 @@ export const VAULT_BREACH: {
 import { addWeathering } from "./Weathering";
 import { furnishHall, furnishStorageRoom, furnishYard } from "./StorageRoom";
 import { furnishVenomFacility } from "./VenomFacility";
-import { furnishVenomLab } from "./VenomLab";
+import { furnishVenomLab, LAB_TANK_BOX } from "./VenomLab";
 import { furnishVenomWorkArea, WORK_AREA_BOXES } from "./VenomWorkArea";
 import { meshExtent } from "./PileMeshes";
 import { CONTAINER_SLOTS, slotBox } from "./ContainerSlots";
@@ -721,6 +721,8 @@ function createUpperFloor(): ArenaLayout {
     const places = [
       ...[...CONTAINER_SLOTS.ruins, ...CONTAINER_SLOTS.storage].map(slotBox),
       ...WORK_AREA_BOXES.map((b) => ({ ...b, top: b.top + CHAMBER_FLOOR })),
+      // The lab's whole tube.
+      { ...LAB_TANK_BOX, top: LAB_TANK_BOX.top + CHAMBER_FLOOR },
     ];
 
     if (rubble) {
