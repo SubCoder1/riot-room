@@ -13,6 +13,7 @@ import {
   WALL_THICKNESS,
   spawn,
   type ArenaLayout,
+  type PileDefinition,
 } from "./ArenaLayout";
 import { MapBuilder, bounds, halfExtents } from "./MapParts";
 import {
@@ -128,6 +129,19 @@ const WALL_TO_HIGH = ROOF_HIGH - ROOF_THICKNESS - F;
 
 /** The id prefix of every fitting drawn in the Ruins (the pit, the chamber, the Venom rooms). */
 export const RUINS_FITTINGS_PREFIX = "fittings-ruins-";
+
+/**
+ * Piles spread over the whole map rather than furnishing a room (loose
+ * debris, ground damage, lamp wiring and power feeds): they get no shot blocks
+ * of their own.
+ */
+const SCATTER_PILE =
+  /^(debris-|fittings-ground-damage-|messy-wiring-|power-feeds|roof-wiring-)/;
+
+/** Whether a pile's drawn pieces stop shots and throws each by its own shape. */
+export function blocksShotsByPiece(pile: PileDefinition): boolean {
+  return pile.kind === "fittings" && !pile.animated && !SCATTER_PILE.test(pile.id);
+}
 
 function createUpperFloor(): ArenaLayout {
   const map = new MapBuilder(ARENA_WIDTH, ARENA_DEPTH);
@@ -1922,15 +1936,31 @@ function createUpperFloor(): ArenaLayout {
   furnishGroundDamage(map);
   furnishDebris(map);
 
-  // The Ruins (the pit, its deck, the sunk chamber and the Venom installation)
-  // stop shots and throws at what is drawn there: every pipe, beam, fallen
-  // column piece, lodged fragment and piece of equipment of any size, not only
-  // what has a body's collision box. Done last, on the pieces where they
-  // finally lie.
+  // Every room's furnishings stop shots and throws at what is drawn there, as
+  // the Ruins (the pit, its deck, the sunk chamber and the Venom installation)
+  // do: every pipe, beam, bench, shelf, cabinet, machine and piece of
+  // equipment of any size, each by its own shape, not only what has a body's
+  // collision box. Done last, on the pieces where they finally lie. (Not the
+  // map-wide scatter, loose debris and wiring; nor a piece the game moves.)
   for (const pile of layout.piles) {
-    if (pile.id.startsWith(RUINS_FITTINGS_PREFIX)) {
-      map.addShotBlocksAlong(pile.id, pile.baseY, pile.elements);
+    if (!blocksShotsByPiece(pile)) {
+      continue;
     }
+
+    const elements =
+      pile.x === 0 && pile.z === 0
+        ? pile.elements
+        : pile.elements.map((e) => ({ ...e, x: e.x + pile.x, z: e.z + pile.z }));
+
+    // (Its own solid boxes stop a shot already: nothing inside one is added.
+    // A framework's box stops one only in its parts, so it does not count.)
+    const own = new Set(pile.solids);
+    const within = layout.walls.filter(
+      (w): w is Extract<typeof w, { kind: "box" }> =>
+        w.kind === "box" && own.has(w.id) && !w.frame,
+    );
+
+    map.addShotBlocksAlong(pile.id, pile.baseY, elements, { within });
   }
 
   // Last of all: where two drawn cables meet, one lies over the other

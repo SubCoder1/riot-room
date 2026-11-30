@@ -2,17 +2,34 @@ import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 
 import { ArenaCollision } from "../../src/world/ArenaCollision";
+import type { PileDefinition } from "../../src/world/ArenaLayout";
 import {
   ARENA_LAYOUT,
   RUINS_FITTINGS_PREFIX,
+  blocksShotsByPiece,
 } from "../../src/world/UpperFloorMap";
 
 const world = new ArenaCollision();
 const F = 4;
 
-describe("The Ruins stop shots and throws at what is drawn there", () => {
+/** A block made for one drawn piece (`<pile>-shot-<piece>-<cell>`): it follows the piece. */
+const PIECE_BLOCK = /-shot-\d+-\d+$/;
+
+describe.each([
+  {
+    where: "The Ruins",
+    piles: (p: PileDefinition) => p.id.startsWith(RUINS_FITTINGS_PREFIX),
+    least: 40,
+  },
+  {
+    where: "Every room's furnishings (the Storage room, the Power Room, ...)",
+    piles: (p: PileDefinition) =>
+      blocksShotsByPiece(p) && !p.id.startsWith(RUINS_FITTINGS_PREFIX),
+    least: 40,
+  },
+])("$where stop shots and throws at what is drawn there", ({ piles, least }) => {
   const pieces = ARENA_LAYOUT.piles
-    .filter((p) => p.id.startsWith(RUINS_FITTINGS_PREFIX))
+    .filter(piles)
     .flatMap((pile) => pile.elements.map((e, index) => ({ pile, e, index })))
     .filter(({ e }) => {
       const [, mid, long] = [e.sx, e.sy, e.sz].sort((a, b) => a - b);
@@ -31,7 +48,11 @@ describe("The Ruins stop shots and throws at what is drawn there", () => {
       long === 1 ? 1 : 0,
       long === 2 ? 1 : 0,
     ).applyEuler(new THREE.Euler(e.rx, e.ry, e.rz));
-    const at = new THREE.Vector3(e.x, pile.baseY + e.y, e.z).addScaledVector(
+    const at = new THREE.Vector3(
+      pile.x + e.x,
+      pile.baseY + e.y,
+      pile.z + e.z,
+    ).addScaledVector(
       axis,
       t * sizes[long],
     );
@@ -39,8 +60,8 @@ describe("The Ruins stop shots and throws at what is drawn there", () => {
     return { at, axis };
   };
 
-  it("has long pipes and beams to test (the chamber is full of them)", () => {
-    expect(pieces.length).toBeGreaterThan(40);
+  it("has long pipes and beams to test", () => {
+    expect(pieces.length).toBeGreaterThan(least);
   });
 
   it("every pipe and beam stops a shot along its whole length", () => {
@@ -122,9 +143,16 @@ describe("Shot blocks for drawn-only props", () => {
     const overhead = /^(fittings-server-|steel-catwalk-|halogen-wall-)/;
 
     for (const b of ARENA_LAYOUT.shotSolids ?? []) {
-      // (The Ruins' blocks follow their pieces, down into the sunk chamber:
-      // see below.)
+      // (The Ruins' blocks follow their pieces, down into the sunk chamber.)
       if (b.id.startsWith(RUINS_FITTINGS_PREFIX)) continue;
+
+      // (A drawn piece's own blocks follow it, wherever it is: see above.)
+      if (PIECE_BLOCK.test(b.id)) {
+        expect(b.height, b.id).toBeGreaterThan(b.bottom ?? 0);
+        expect(Math.abs(b.minX), b.id).toBeLessThan(33);
+        expect(Math.abs(b.minZ), b.id).toBeLessThan(25);
+        continue;
+      }
 
       if (overhead.test(b.id)) {
         expect(b.bottom, b.id).toBeGreaterThanOrEqual(F);
