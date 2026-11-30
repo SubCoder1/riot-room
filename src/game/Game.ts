@@ -55,9 +55,14 @@ import { canShutDown } from "../world/PowerCircuits";
 import { SlabDebris } from "../vfx/SlabDebris";
 import { GeneratorView } from "../vfx/GeneratorView";
 import { GeneratorSmoke } from "../vfx/GeneratorSmoke";
+import { VenomBreach } from "../vfx/VenomBreach";
+import { VenomVessels } from "../vfx/VenomVessels";
+import { FacilityMarkings } from "../world/FacilitySigns";
+import { FACILITY_BEACONS, FACILITY_SIGNS } from "../world/VenomFacility";
 import { PowerState, type Circuit } from "../world/PowerCircuits";
 import { VentDrips } from "../vfx/VentDrips";
 import type { BoxSolid, GeneratorDefinition } from "../world/ArenaLayout";
+import { CHAMBER_FLOOR } from "../world/RuinsChamber";
 import { ShutterCrush } from "../combat/ShutterCrush";
 import { ArenaDebug } from "../world/ArenaDebug";
 import { CLIMB, angleBetween, ladderYaw } from "../player/Climb";
@@ -307,6 +312,15 @@ export class Game {
   /** The Armory's tubes (they glow, and the loose one dips with its lamp). */
   private readonly tubeGlow = createTubeGlow();
   private readonly chamberGlow = createChamberGlow();
+  /** The Ruins' Venom vessels: the bubbling fluid, the vapour, their dim light. */
+  private readonly venomVessels = new VenomVessels();
+  /** The burst containment tube, its spill, the research corner's screens and paper. */
+  private readonly venomBreach = new VenomBreach();
+  /** The Ruins facility's printed signs and pulsing containment beacons. */
+  private readonly facilityMarkings = new FacilityMarkings(
+    FACILITY_SIGNS,
+    FACILITY_BEACONS,
+  );
   /** The Warehouse's hanging tubes. */
   private readonly hangingTubes = createHangingTubeGlow();
   private readonly junkBulbs = createJunkBulbGlow(UPPER_FLOOR_Y);
@@ -751,6 +765,12 @@ export class Game {
     this.arena.group.add(this.armoryView.group);
     this.arena.group.add(this.tubeGlow.group);
     this.arena.group.add(this.chamberGlow.group);
+    this.arena.group.add(this.venomVessels.group);
+    this.arena.group.add(this.venomBreach.group);
+    // (The facility's signs are set out on the chamber's own floor, sunk in
+    // the world.)
+    this.facilityMarkings.group.position.y = CHAMBER_FLOOR;
+    this.arena.group.add(this.facilityMarkings.group);
     this.arena.group.add(this.hangingTubes.group);
     this.arena.group.add(this.junkBulbs.group);
     this.arena.group.add(this.ventDrips.group);
@@ -765,6 +785,12 @@ export class Game {
       this.flameLight,
       this.blastLight,
       ...this.fireLights,
+      // (Added with the rest at start, so the count of lights never changes.)
+      this.venomVessels.light,
+      this.venomVessels.rackLight,
+      this.venomVessels.workLight,
+      this.venomBreach.spillLight,
+      this.venomBreach.deskLight,
     );
 
     // ----------------------------------------------------------
@@ -923,6 +949,9 @@ export class Game {
     this.updateGrates(dt);
     this.updateThrowStance(dt);
     this.updateMission(dt);
+    this.venomVessels.update(dt);
+    this.venomBreach.update(dt);
+    this.facilityMarkings.update(performance.now() / 1000);
 
     // Holding F guards. Sprinting wins only when it changes the
     // animation to a run: Shift + W / S while standing. Fast strafing keeps the
@@ -2456,13 +2485,14 @@ export class Game {
       this.tubeGlow.setLevel(id, this.arena.lampLevelOf(id));
     }
 
-    // The chamber's red tubes: the water, the drips and the stutter of two of
-    // them; the lamps over those follow the stutter.
+    // The chamber's green tubes: the water, the drips and the stutter of some
+    // of them; the lamps over those follow the stutter.
     const tubeLevels = this.chamberGlow.update(performance.now() / 1000);
 
     for (const [id, tube] of [
       ["indicator-ruins-chamber-mid", 2],
       ["indicator-ruins-chamber-far", 4],
+      ["indicator-ruins-chamber-east", 5],
     ] as const) {
       const lamp = this.arena.group.getObjectByName(id);
 
@@ -4071,6 +4101,9 @@ export class Game {
     this.hudCluster.remove();
     this.tubeGlow.dispose();
     this.chamberGlow.dispose();
+    this.venomVessels.dispose();
+    this.venomBreach.dispose();
+    this.facilityMarkings.dispose();
     this.hangingTubes.dispose();
     this.junkBulbs.dispose();
     this.fuelSpillView.dispose();

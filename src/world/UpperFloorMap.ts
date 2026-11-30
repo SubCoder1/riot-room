@@ -14,7 +14,7 @@ import {
   spawn,
   type ArenaLayout,
 } from "./ArenaLayout";
-import { MapBuilder, bounds } from "./MapParts";
+import { MapBuilder, bounds, halfExtents } from "./MapParts";
 import {
   chargeSiteOf,
   entranceOf,
@@ -28,6 +28,12 @@ export const VAULT_BREACH: {
 } = { site: null };
 import { addWeathering } from "./Weathering";
 import { furnishHall, furnishStorageRoom, furnishYard } from "./StorageRoom";
+import { furnishVenomFacility } from "./VenomFacility";
+import { furnishVenomLab } from "./VenomLab";
+import { furnishVenomWorkArea, WORK_AREA_BOXES } from "./VenomWorkArea";
+import { meshExtent } from "./PileMeshes";
+import { furnishVenomStore } from "./VenomStore";
+import { furnishWayneTechStock } from "./WayneTechStock";
 import { furnishDebris } from "./Debris";
 import { furnishGroundDamage } from "./GroundDamage";
 import { furnishHangingTubes } from "./HangingTubes";
@@ -685,6 +691,11 @@ function createUpperFloor(): ArenaLayout {
   // below the ground floor so its rooms are taller (see CHAMBER_FLOOR).
   map.translateY(CHAMBER_FLOOR, () => {
     furnishRuinsChamber(map, F);
+    furnishVenomStore(map, F);
+    furnishVenomFacility(map);
+    furnishVenomLab(map);
+    furnishVenomWorkArea(map);
+    furnishWayneTechStock(map);
   });
   map.sinkFloor(
     CHAMBER_HOLLOWS.map(({ minX, maxX, minZ, maxZ }) => ({
@@ -695,6 +706,44 @@ function createUpperFloor(): ArenaLayout {
       y: CHAMBER_FLOOR,
     })),
   );
+  // Loose rubble never lies under the work area's rack, table and tube
+  // stand (the chamber's scatter is random: whatever falls on a place is
+  // swept off it). Pieces sunk wholly into the floor, which nobody can see,
+  // are dropped too.
+  {
+    const rubble = map
+      .build()
+      .piles.find((p) => p.id === "fittings-ruins-chamber-debris");
+    const places = WORK_AREA_BOXES.map((b) => ({
+      ...b,
+      top: b.top + CHAMBER_FLOOR,
+    }));
+
+    if (rubble) {
+      const kept = rubble.elements.filter((e) => {
+        const [hx, hy, hz] = halfExtents(e);
+        const x = rubble.x + e.x;
+        const y = rubble.baseY + e.y;
+        const z = rubble.z + e.z;
+        const ext = meshExtent(e);
+
+        if (y + (ext ? ext.high : hy) < CHAMBER_FLOOR + 0.004) return false;
+
+        // (By the piece's whole extent: a rock beside a place can reach into it.)
+        return !places.some(
+          (b) =>
+            x + hx > b.minX - 0.02 &&
+            x - hx < b.maxX + 0.02 &&
+            z + hz > b.minZ - 0.02 &&
+            z - hz < b.maxZ + 0.02 &&
+            y - hy < b.top,
+        );
+      });
+
+      rubble.elements.length = 0;
+      rubble.elements.push(...kept);
+    }
+  }
   const serverRoom = map.createRoom({
     id: "room-server",
     name: "The Ruins",

@@ -20,14 +20,15 @@ const HALOGEN = 0xfff0d6;
  *  - neutral: plain white tube light (the Armory's)
  *  - red: deep emergency red, dim, only where there is equipment to warn of
  *  - green: small electrical status lights
+ *  - venom: the deep industrial green over the Ruins chamber's Venom store
  */
 export const LAMP = {
   sodium: 0xe2521f,
   cold: 0xb3c0cc,
   neutral: 0xe0e3e3,
   red: 0xe0301f,
-  /** A dull, deep red: the chamber's fluorescent emergency tubes. */
-  redTube: 0x9c1a12,
+  /** A deep, dark green: the Ruins chamber's fluorescent tubes, everywhere in it. */
+  venomTube: 0x1c9c36,
   green: 0x4fd98a,
 } as const;
 
@@ -73,17 +74,18 @@ export const EXTRA_LAMPS: LightDefinition[] = [
   // The Ruins' chamber (see RuinsChamber): three lamps (the rail holds 34 in
   // all), one over the hall and vestibule, one in the extension, one at
   // the far end; no shadows (the room's light
-  // region keeps each inside it). Each stands for the red fluorescent tubes
-  // hung over it: a deep red, hung just under the tubes' height so the light
-  // spills over the beams, pipes and piers round them and falls off into the
-  // dark.
+  // region keeps each inside it). Each stands for the fluorescent tubes hung
+  // over it, hung just under the tubes' height so the light spills over the
+  // beams, pipes and piers round them and falls off into the dark. All three
+  // are the same deep industrial green, the Venom facility's (no red is left
+  // in the chamber): rich but weak, so the shadows stay dark.
   {
     id: "indicator-ruins-chamber-mid",
     x: 24.3,
     y: 2.65,
     z: -4.8,
-    color: LAMP.redTube,
-    intensity: 12,
+    color: LAMP.venomTube,
+    intensity: 10,
     distance: 14,
   },
   {
@@ -91,8 +93,8 @@ export const EXTRA_LAMPS: LightDefinition[] = [
     x: 34.0,
     y: 2.65,
     z: -1.9,
-    color: LAMP.redTube,
-    intensity: 12,
+    color: LAMP.venomTube,
+    intensity: 10.5,
     distance: 14,
   },
   {
@@ -100,8 +102,10 @@ export const EXTRA_LAMPS: LightDefinition[] = [
     x: 24.0,
     y: 2.65,
     z: 8.4,
-    color: LAMP.redTube,
-    intensity: 11,
+    color: LAMP.venomTube,
+    // (The storage bay under it has to be read: its rack and bench and the
+    // cases on them.)
+    intensity: 9,
     distance: 11,
   },
   {

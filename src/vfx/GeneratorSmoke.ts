@@ -77,16 +77,29 @@ export class GeneratorSmoke {
   public readonly group = new THREE.Group();
 
   private readonly stacks = new Map<string, Stack>();
-  private readonly material = new THREE.ShaderMaterial({
-    vertexShader: VERTEX,
-    fragmentShader: FRAGMENT,
-    uniforms: { uColour: { value: new THREE.Color(0x5a5e64) } },
-    transparent: true,
-    depthWrite: false,
-    fog: false,
-  });
+  private readonly material: THREE.ShaderMaterial;
 
-  constructor(generators: readonly GeneratorDefinition[]) {
+  /**
+   * One stack per source (a generator, or anything else with an exhaust
+   * point: the Venom vessels' leaking joints use the same trickle), in
+   * `colour` (the generators' grey by default).
+   */
+  constructor(
+    generators: ReadonlyArray<
+      Pick<GeneratorDefinition, "id"> & {
+        exhaust: { x: number; y: number; z: number };
+      }
+    >,
+    colour = 0x5a5e64,
+  ) {
+    this.material = new THREE.ShaderMaterial({
+      vertexShader: VERTEX,
+      fragmentShader: FRAGMENT,
+      uniforms: { uColour: { value: new THREE.Color(colour) } },
+      transparent: true,
+      depthWrite: false,
+      fog: false,
+    });
     this.group.name = "generator-smoke";
 
     for (const g of generators) {

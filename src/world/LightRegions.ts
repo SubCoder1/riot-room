@@ -305,13 +305,15 @@ export function buildLightRegions(
   // in every other room it is kept out, so a flash cannot show at a corner.
   const OPEN_SKY = new Set(["room-spawn-nw", "room-hall", "room-server"]);
   // How much of the hemisphere (ambient) light each region gets, per colour: a
-  // deep underground chamber gets a fifth of it and none of its blue, so the
-  // red tubes are what is seen and the shadows are black, not blue.
+  // deep underground chamber gets about two fifths of it, a dark grey with a
+  // little green in it (the green tubes' bounce, not blue), so the tubes are
+  // what is seen but the shapes in their shadow (broken concrete, bars,
+  // rubble) still read instead of going black.
   const ambList =
     rooms
       .map((_, r) =>
         layout.rooms[r]?.id === "room-ruins-chamber"
-          ? "vec3( 0.3, 0.17, 0.15 )"
+          ? "vec3( 5.6, 8.0, 5.2 )"
           : "vec3( 1.0 )",
       )
       .join(", ") || "vec3( 1.0 )";

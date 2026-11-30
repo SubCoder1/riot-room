@@ -1,7 +1,8 @@
 import * as THREE from "three";
 
 import { LAMP } from "./NightLights";
-import { CHAMBER_TUBES, TUBE_LENGTH } from "./RuinsChamber";
+import { CHAMBER_FLOOR, CHAMBER_TUBES, TUBE_LENGTH } from "./RuinsChamber";
+import { CANISTER, VENOM_CANISTERS, VENOM_KEG, VENOM_RACK } from "./VenomStore";
 
 /**
  * What lights up in the Ruins' chamber, drawn like the Armory's tubes: small
@@ -15,7 +16,7 @@ export interface ChamberGlow {
   setEmergency(level: number): void;
   /**
    * Moves the chamber's water, drips and tube flicker on to `time` (seconds)
-   * and returns how lit each red tube is now (1 steady; the odd tube stutters
+   * and returns how lit each tube is now (1 steady; the odd tube stutters
    * now and then), for the lamps over them to follow.
    */
   update(time: number): readonly number[];
@@ -55,13 +56,19 @@ export function createChamberGlow(): ChamberGlow {
     parent.add(mesh);
   };
 
-  // The red tubes: two bare fluorescent tubes in each fixture RuinsChamber
-  // hangs (the channel, straps and end caps are drawn there), glowing a deep,
-  // dull red.
-  const RED_TUBE = new THREE.Color(0xd02818);
-  const tubeMaterials = CHAMBER_TUBES.map(() => {
+  // The tubes: two bare fluorescent tubes in each fixture RuinsChamber hangs
+  // (the channel, straps and end caps are drawn there), all glowing the same
+  // rich Venom green: the facility's (no red is left in the chamber).
+  const GREEN_TUBE = new THREE.Color(0x3ce064);
+  const tubeColors = CHAMBER_TUBES.map(() => GREEN_TUBE);
+  // The diffuser's own glow, and the tube's image in the water.
+  const diffuserGlow = CHAMBER_TUBES.map(
+    () => new THREE.Color(0.07, 0.44, 0.13),
+  );
+  const tint = CHAMBER_TUBES.map(() => new THREE.Vector3(0.06, 0.46, 0.12));
+  const tubeMaterials = CHAMBER_TUBES.map((_, i) => {
     const m = new THREE.MeshBasicMaterial({
-      color: RED_TUBE.clone(),
+      color: tubeColors[i].clone(),
       toneMapped: false,
       fog: false,
     });
@@ -71,12 +78,12 @@ export function createChamberGlow(): ChamberGlow {
     return m;
   });
   // A frosted diffuser across each fixture's open underside: translucent
-  // (the tubes show through it as a soft red bar), a faint red of its own
-  // where the tubes light it.
-  const diffuserMaterials = CHAMBER_TUBES.map(() => {
+  // (the tubes show through it as a soft green bar), a faint green of its
+  // own where the tubes light it.
+  const diffuserMaterials = CHAMBER_TUBES.map((_, i) => {
     const m = new THREE.MeshStandardMaterial({
-      color: 0x8a5a56,
-      emissive: new THREE.Color(0x4a0c06),
+      color: tubeColors[i].clone().lerp(new THREE.Color(0x5a6a60), 0.85),
+      emissive: diffuserGlow[i].clone().multiplyScalar(0.6),
       roughness: 0.85,
       metalness: 0,
       transparent: true,
@@ -171,10 +178,11 @@ export function createChamberGlow(): ChamberGlow {
   // different), thin streams running from the leaks toward them, one mesh and
   // one shader. The water is dark and takes its look from the tubes: each pixel
   // reflects the ceiling (a ray off the floor, up to the tubes' height) and
-  // shows the tubes' red where the ray meets one, broken up by drips' ripples.
+  // shows the tubes' green where the ray meets one, broken up by drips' ripples.
   // It sits 1 cm over the floor and is flat, so it is walked through.
+  // (On the chamber's floor, sunk to CHAMBER_FLOOR; the vestibule's steps
+  // carry no standing water: its stream starts at their foot.)
   const pools: Array<[number, number, number, number]> = [
-    [24.25, -10.5, 0.9, 0.6],
     [24.6, -5.2, 1.15, 0.8],
     [23.0, -2.2, 0.9, 0.7],
     [25.0, 0.2, 1.1, 0.8],
@@ -185,8 +193,7 @@ export function createChamberGlow(): ChamberGlow {
   ];
   const streams: Array<Array<[number, number]>> = [
     [
-      [24.25, -10.9],
-      [24.3, -9.8],
+      [24.2, -9.3],
       [23.9, -8.6],
       [23.6, -7.5],
     ],
@@ -199,7 +206,7 @@ export function createChamberGlow(): ChamberGlow {
   const wp: number[] = [];
   const wl: number[] = [];
   const wi: number[] = [];
-  const Y = 0.011;
+  const Y = CHAMBER_FLOOR + 0.011;
   const pushVertex = (x: number, z: number, lx: number, lz: number): number => {
     wp.push(x, Y, z);
     wl.push(lx, lz);
@@ -273,14 +280,31 @@ export function createChamberGlow(): ChamberGlow {
   geometries.push(waterGeometry);
 
   const tubePos = CHAMBER_TUBES.map((t) => new THREE.Vector3(t.x, 2.95, t.z));
+  // (From the pipes, which keep their heights: the first lands on the second
+  // step down from the doorway, the other on the sunk floor.)
   const drips = [
-    { x: 24.25, y: 2.84, z: -11.1, period: 1.9, offset: 0.2 },
-    { x: 24.0, y: 2.78, z: 2.9, period: 2.4, offset: 1.1 },
+    {
+      x: 24.25,
+      y: 2.84,
+      z: -11.1,
+      floor: CHAMBER_FLOOR * (1 - 2 / 8) + 0.02,
+      period: 1.9,
+      offset: 0.2,
+    },
+    {
+      x: 24.0,
+      y: 2.78,
+      z: 2.9,
+      floor: CHAMBER_FLOOR + 0.02,
+      period: 2.4,
+      offset: 1.1,
+    },
   ];
   const waterUniforms = {
     uTime: { value: 0 },
     uTube: { value: tubePos },
     uLevel: { value: CHAMBER_TUBES.map(() => 1) },
+    uTint: { value: tint },
     uDrip: { value: drips.map(() => new THREE.Vector3(0, 0, 99)) },
   };
   const waterMaterial = new THREE.ShaderMaterial({
@@ -306,6 +330,7 @@ export function createChamberGlow(): ChamberGlow {
       uniform float uTime;
       uniform vec3 uTube[${CHAMBER_TUBES.length}];
       uniform float uLevel[${CHAMBER_TUBES.length}];
+      uniform vec3 uTint[${CHAMBER_TUBES.length}];
       uniform vec3 uDrip[${drips.length}];
       varying vec2 vLocal;
       varying vec3 vWorld;
@@ -328,9 +353,10 @@ export function createChamberGlow(): ChamberGlow {
         }
         // A faint steady shimmer, so the water is never a mirror.
         float wob = sin( vWorld.x * 9.0 + uTime * 0.7 ) * sin( vWorld.z * 8.0 - uTime * 0.5 ) * 0.012;
-        vec3 col = vec3( 0.0035, 0.0013, 0.0009 );
+        // (A wet green-black: a red-black reads as red against the green floor.)
+        vec3 col = vec3( 0.0012, 0.0042, 0.0019 );
         float fres = 0.18 + 0.82 * pow( 1.0 - clamp( -view.y, 0.0, 1.0 ), 3.0 );
-        float shine = 0.0;
+        vec3 shine = vec3( 0.0 );
         for ( int i = 0; i < ${CHAMBER_TUBES.length}; i ++ ) {
           float t = ( uTube[ i ].y - vWorld.y ) / max( r.y, 0.02 );
           vec3 hit = vWorld + r * t;
@@ -342,11 +368,12 @@ export function createChamberGlow(): ChamberGlow {
           float soft = ( 1.0 - smoothstep( 0.15, 0.9, dx ) ) * ( 1.0 - smoothstep( ${(TUBE_LENGTH / 2).toFixed(2)}, ${(TUBE_LENGTH / 2 + 1.4).toFixed(2)}, dz ) );
           float inX = 1.0;
           float inZ = core + 0.35 * soft;
-          shine += inX * inZ * uLevel[ i ];
+          shine += uTint[ i ] * ( inX * inZ * uLevel[ i ] );
         }
         // (Streams are thin: no mirror image in them, only in the pools.)
-        col += vec3( 0.5, 0.04, 0.02 ) * shine * fres * ( vLocal.y == 0.0 ? 0.0 : 1.0 );
-        col += vec3( 0.35, 0.06, 0.04 ) * ripple * 0.5;
+        col += shine * fres * ( vLocal.y == 0.0 ? 0.0 : 1.0 );
+        // (The ripples catch the green of the tubes over the hall.)
+        col += vec3( 0.05, 0.25, 0.08 ) * ripple * 0.5;
         // Darker, wetter rim where the water is shallow.
         col *= 0.55 + 0.45 * ( 1.0 - smoothstep( 0.5, 0.95, edge ) );
         gl_FragColor = vec4( col, shape * 0.8 );
@@ -370,8 +397,8 @@ export function createChamberGlow(): ChamberGlow {
   dropGeometry.scale(1, 2.2, 1);
   geometries.push(dropGeometry);
 
-  // (A dull red: the drops catch the tubes' light, not a white of their own.)
-  const dropMaterial = material(0x6a1e14);
+  // (A dull green: the drops catch the tubes' light, not a white of their own.)
+  const dropMaterial = material(0x1e5a2c);
   const dropMeshes = drips.map(() => {
     const m = new THREE.Mesh(dropGeometry, dropMaterial);
 
@@ -388,32 +415,59 @@ export function createChamberGlow(): ChamberGlow {
 
   bulbMaterial.color.copy(dark);
 
-  // The transformer's indicator lamps, and one on each of two cabinets.
-  for (const [x, color] of [
-    [23.5, 0x3aff8a],
-    [23.7, 0x3aff8a],
-    [24.1, 0xffa030],
-    [24.5, 0xff3a2a],
-  ] as const) {
-    add(new THREE.BoxGeometry(0.07, 0.07, 0.02), color, group, x, 1.28, 10.17);
-  }
-
+  // An indicator lamp on each of two cabinets (green: no red or amber light
+  // is left anywhere in the chamber).
   add(
     new THREE.BoxGeometry(0.02, 0.07, 0.07),
-    0xffa030,
+    0x239a46,
     group,
     36.84,
-    1.19,
+    1.19 + CHAMBER_FLOOR,
     -5.63,
   );
   add(
     new THREE.BoxGeometry(0.02, 0.07, 0.07),
-    0xff3a2a,
+    0x2fbf5a,
     group,
     36.84,
-    1.19,
+    1.19 + CHAMBER_FLOOR,
     -3.43,
   );
+
+  // The Venom store's canisters: a narrow sight glass down the front of each,
+  // the compound behind it a faint deep green (not a light: it only reads in
+  // the dark), and one on the keg; a small status lamp on the rack.
+  {
+    const glass = new THREE.BoxGeometry(0.03, CANISTER.h - 0.14, 0.01);
+
+    for (const c of VENOM_CANISTERS) {
+      add(
+        glass,
+        0x165222,
+        group,
+        c.x,
+        c.y + CANISTER.h / 2 + CHAMBER_FLOOR,
+        c.z + 0.056,
+      );
+    }
+
+    add(
+      new THREE.BoxGeometry(0.04, 0.26, 0.01),
+      0x165222,
+      group,
+      VENOM_KEG.x,
+      VENOM_RACK.decks[0] + 0.26 + CHAMBER_FLOOR,
+      VENOM_KEG.z + 0.19,
+    );
+    add(
+      new THREE.BoxGeometry(0.025, 0.025, 0.01),
+      0x1f7a38,
+      group,
+      VENOM_RACK.x1 - 0.12,
+      VENOM_RACK.top - 0.12 + CHAMBER_FLOOR,
+      VENOM_RACK.z0 + VENOM_RACK.depth + 0.006,
+    );
+  }
 
   // Cyan tube fixtures over the collapsed floor inside the Ruins: three
   // two-tube fluorescent fixtures screwed flat to the roof, a steel channel
@@ -463,13 +517,14 @@ export function createChamberGlow(): ChamberGlow {
     update(time: number): readonly number[] {
       waterUniforms.uTime.value = time;
 
-      // Two tubes now and then stutter (a quick run of dips), the rest burn
-      // steady; each stutter is rare and short.
+      // Three tubes now and then stutter (a quick run of dips), the rest burn
+      // steady; each stutter is rare and short. The old fittings are failing:
+      // the fourth is dead (its tubes out, the diffuser dark) and the
+      // extension's south one, over the burst tube, burns at half strength.
       CHAMBER_TUBES.forEach((_, i) => {
-        // The fourth fixture is dead (its tubes out, the diffuser dark).
-        let level = i === 3 ? 0 : 1;
+        let level = i === 3 ? 0 : i === 6 ? 0.55 : 1;
 
-        if (i === 2 || i === 4) {
+        if (i === 2 || i === 4 || i === 5) {
           const k =
             Math.sin(time * (0.29 + i * 0.03) + i * 2.1) *
             Math.sin(time * 0.17 + i);
@@ -482,15 +537,15 @@ export function createChamberGlow(): ChamberGlow {
         levels[i] = level;
         waterUniforms.uLevel.value[i] = level;
         tubeMaterials[i].color
-          .copy(RED_TUBE)
+          .copy(tubeColors[i])
           .multiplyScalar(0.25 + 0.75 * level);
         diffuserMaterials[i].emissive
-          .setRGB(0.42, 0.05, 0.03)
+          .copy(diffuserGlow[i])
           .multiplyScalar(0.3 + 0.7 * level);
       });
 
       drips.forEach((d, i) => {
-        const fall = Math.sqrt((2 * (d.y - 0.02)) / 9.8);
+        const fall = Math.sqrt((2 * (d.y - d.floor)) / 9.8);
         const t = (time + d.offset) % d.period;
         const m = dropMeshes[i];
 
