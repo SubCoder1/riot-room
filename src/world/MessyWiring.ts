@@ -44,8 +44,9 @@ function wire(
     (a[0] + b[0]) / 2,
     (a[1] + b[1]) / 2,
     (a[2] + b[2]) / 2,
-    // A touch long, so neighbouring pieces meet at a bend with no gap.
-    length * 1.05,
+    // A touch long, so neighbouring pieces meet at a bend with no gap (a
+    // fixed amount: in proportion, a long straight piece overshot its ends).
+    length + diameter * 0.8,
     diameter,
     color,
     -Math.atan2(dz, dx),

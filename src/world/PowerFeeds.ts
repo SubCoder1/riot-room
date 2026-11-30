@@ -7,6 +7,13 @@ import {
   type Solid,
 } from "./ArenaLayout";
 import { openAt } from "./Debris";
+import {
+  BARRACKS_BULB,
+  BREAK_BULB,
+  JUNK_BULBS,
+  POWER_BULB,
+  YARD_BULB,
+} from "./JunkRoom";
 import { Pieces, rng } from "./FittingPieces";
 import type { MapBuilder } from "./MapParts";
 import { nightLights, WALL_LAMPS } from "./NightLights";
@@ -41,6 +48,10 @@ const ROOF_FEED: [number, number] = [-3.3, 14.5];
 /** One plain black supply cable. */
 const CABLE = 0x24272c;
 const WALL_GAP = 0.18;
+/** What a step over open floor costs a cable's route, against one by a wall. */
+const OPEN_FLOOR_COST = 2.5;
+/** Clips over a cable along a wall, this far apart (m). */
+const CLIP_EVERY = 1.2;
 
 type XZ = [number, number];
 type Vec = [number, number, number];
@@ -50,6 +61,16 @@ type Vec = [number, number, number];
  * hanging bulb at the top of its socket (its light hangs 16 cm under the glass,
  * and the cord must not show below the bulb).
  */
+/**
+ * Whether a lamp is a bare bulb hung from a ceiling rose on its own flex (see
+ * JunkRoom's `bulbFitting` and Occupation): its supply starts at the rose.
+ */
+function hangsFromRose(l: LightDefinition): boolean {
+  return [...JUNK_BULBS, POWER_BULB, BREAK_BULB, BARRACKS_BULB, YARD_BULB].some(
+    (b) => Math.hypot(b.x - l.x, b.z - l.z) < 0.05,
+  );
+}
+
 function lampTop(l: LightDefinition): number {
   return l.y - F + (l.id.startsWith("bulb-") ? 0.36 : 0);
 }
@@ -150,7 +171,22 @@ export function furnishPowerFeeds(map: MapBuilder): void {
     return null;
   };
 
-  /** A* over the open floor, eight ways. */
+  /** Whether a cell is beside a wall or something standing (within a cell). */
+  const besideWall = (i: number, j: number): boolean => {
+    for (let di = -1; di <= 1; di++) {
+      for (let dj = -1; dj <= 1; dj++) {
+        if ((di !== 0 || dj !== 0) && !free(i + di, j + dj)) return true;
+      }
+    }
+
+    return false;
+  };
+
+  /**
+   * A* over the open floor, eight ways. A step out in the open costs well
+   * over a step beside a wall, so a cable goes round by the walls and
+   * crosses open floor only where it must (a doorway, a gap).
+   */
   const route = (from: [number, number], to: [number, number]): XZ[] | null => {
     const key = (i: number, j: number): number => j * COLS + i;
     const best = new Map<number, number>([[key(...from), 0]]);
@@ -201,7 +237,10 @@ export function furnishPowerFeeds(map: MapBuilder): void {
 
           const ni = cur.i + di;
           const nj = cur.j + dj;
-          const cost = g + (di !== 0 && dj !== 0 ? 1.414 : 1);
+          const cost =
+            g +
+            (di !== 0 && dj !== 0 ? 1.414 : 1) *
+              (besideWall(ni, nj) ? 1 : OPEN_FLOOR_COST);
           const nk = key(ni, nj);
 
           if (cost < (best.get(nk) ?? Infinity)) {
@@ -238,7 +277,31 @@ export function furnishPowerFeeds(map: MapBuilder): void {
     return true;
   };
 
-  /** Pulls the route taut: as few straight legs as the floor allows. */
+  /** Whether a straight line keeps beside walls all the way (or is short). */
+  const alongWalls = (a: XZ, b: XZ): boolean => {
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+
+    if (length <= CELL * 1.5) return true;
+
+    const steps = Math.ceil(length / 0.25);
+
+    for (let s = 0; s <= steps; s++) {
+      const [i, j] = cellOf(
+        a[0] + ((b[0] - a[0]) * s) / steps,
+        a[1] + ((b[1] - a[1]) * s) / steps,
+      );
+
+      if (!besideWall(i, j)) return false;
+    }
+
+    return true;
+  };
+
+  /**
+   * Pulls the route taut: as few straight legs as the floor allows, but only
+   * where a leg keeps to the walls (a shortcut across open floor would undo
+   * the route's keeping to them).
+   */
   const pull = (cells: XZ[]): XZ[] => {
     const out: XZ[] = [cells[0]];
     let at = 0;
@@ -246,7 +309,10 @@ export function furnishPowerFeeds(map: MapBuilder): void {
     while (at < cells.length - 1) {
       let far = cells.length - 1;
 
-      while (far > at + 1 && !clear(cells[at], cells[far])) {
+      while (
+        far > at + 1 &&
+        !(clear(cells[at], cells[far]) && alongWalls(cells[at], cells[far]))
+      ) {
         far--;
       }
 
@@ -289,7 +355,9 @@ export function furnishPowerFeeds(map: MapBuilder): void {
       (a[0] + b[0]) / 2,
       (a[1] + b[1]) / 2,
       (a[2] + b[2]) / 2,
-      length * 1.05,
+      // A touch long, so neighbouring pieces meet at a bend (a fixed amount:
+      // in proportion, a long drop down a wall poked through floor and ceiling).
+      length + diameter * 0.8,
       diameter,
       CABLE,
       -Math.atan2(dz, dx),
@@ -359,9 +427,10 @@ export function furnishPowerFeeds(map: MapBuilder): void {
       const dx = ahead.x - back.x;
       const dz = ahead.z - back.z;
       const len = Math.hypot(dx, dz) || 1;
-      // On the wall at the start and on the feed at the end, wandering between.
+      // On the wall at the start and on the feed at the end, in its own lane
+      // between (a little slack in it, never over into the next lane).
       const o =
-        (side + 0.07 * Math.sin(t * 17 + drift)) *
+        (side + 0.015 * Math.sin(t * 17 + drift)) *
         Math.min(Math.sin(Math.PI * t) * 3, 1);
       const x = at.x - (dz / len) * o;
       const z = at.z + (dx / len) * o;
@@ -375,6 +444,40 @@ export function furnishPowerFeeds(map: MapBuilder): void {
         [pts[i][0], diameter / 2, pts[i][1]],
         [pts[i + 1][0], diameter / 2, pts[i + 1][1]],
       );
+    }
+
+    // Saddle clips over it where it runs along a wall, screwed to the floor
+    // either side (a run across open floor, through a doorway, lies loose).
+    let walked = 0;
+    let next = CLIP_EVERY / 2;
+
+    for (let i = 1; i < pts.length; i++) {
+      const [ax, az] = pts[i - 1];
+      const [bx, bz] = pts[i];
+      const step = Math.hypot(bx - ax, bz - az);
+
+      while (step > 0 && next <= walked + step) {
+        const u = (next - walked) / step;
+        const x = ax + (bx - ax) * u;
+        const z = az + (bz - az) * u;
+
+        if (besideWall(...cellOf(x, z))) {
+          p.box(
+            x,
+            0,
+            z,
+            0.022,
+            diameter + 0.006,
+            diameter + 0.03,
+            GUNMETAL,
+            Math.atan2(-(bz - az), bx - ax),
+          );
+        }
+
+        next += CLIP_EVERY;
+      }
+
+      walked += step;
     }
   };
 
@@ -456,15 +559,23 @@ export function furnishPowerFeeds(map: MapBuilder): void {
     const [wx, wz] = walls[0].at;
 
     // The lamp's cord up to the ceiling, then along the ceiling to the wall.
-    wire([main.x, lampTop(main), main.z], [main.x, ceiling - F, main.z]);
+    // (A bulb hung from a ceiling rose has its own flex up to the rose: the
+    // run starts at the rose, with no second cord down beside the flex.)
+    if (!hangsFromRose(main)) {
+      wire([main.x, lampTop(main), main.z], [main.x, ceiling - F, main.z]);
+      clamp(main.x, ceiling - F, main.z);
+    }
+
     sag([main.x, ceiling - F, main.z], [wx, ceiling - F, wz]);
-    clamp(main.x, ceiling - F, main.z);
 
     // Any other lamp in the room hangs off the first one's run.
     for (const other of lamps.slice(1)) {
       const top = ceilingOver(solids, other.x, other.z, other.y);
 
-      wire([other.x, lampTop(other), other.z], [other.x, top - F, other.z]);
+      if (!hangsFromRose(other)) {
+        wire([other.x, lampTop(other), other.z], [other.x, top - F, other.z]);
+      }
+
       sag([other.x, top - F, other.z], [main.x, ceiling - F, main.z]);
     }
 
