@@ -751,22 +751,42 @@ export function meshVertices(element: PileElement): THREE.Vector3[] | null {
   return out;
 }
 
+/** The side of the squares the map's pile pieces are merged in (m). */
+export const PILE_TILE = 8;
+
 /** The pieces of every pile, merged by kind of piece. */
 export function createPiles(layout: ArenaLayout): THREE.Group {
   const group = new THREE.Group();
+  // Bags, bricks, boards and broken concrete are drawn in the one material
+  // (with no texture), so they go in one mesh: the same attributes for all,
+  // no texture coordinates, indexed (the rocks' shared corners welded, each
+  // vertex as it was).
+  const piece = (geometry: THREE.BufferGeometry): THREE.BufferGeometry => {
+    geometry.deleteAttribute("uv");
+
+    if (geometry.index) {
+      return geometry;
+    }
+
+    const indexed = mergeVertices(geometry);
+
+    geometry.dispose();
+
+    return indexed;
+  };
   const sources = {
-    bag: pillowGeometry(),
-    brick: brickGeometry(),
-    plank: plankGeometry(),
+    bag: piece(pillowGeometry()),
+    brick: piece(brickGeometry()),
+    plank: piece(plankGeometry()),
     chunk: chunkGeometry(),
-    rock0: rockGeometry(0),
-    rock1: rockGeometry(1),
-    rock2: rockGeometry(2),
-    slab0: slabGeometry(0),
-    slab1: slabGeometry(1),
-    slab2: slabGeometry(2),
-    slab3: slabGeometry(3),
-    slab4: slabGeometry(4),
+    rock0: piece(rockGeometry(0)),
+    rock1: piece(rockGeometry(1)),
+    rock2: piece(rockGeometry(2)),
+    slab0: piece(slabGeometry(0)),
+    slab1: piece(slabGeometry(1)),
+    slab2: piece(slabGeometry(2)),
+    slab3: piece(slabGeometry(3)),
+    slab4: piece(slabGeometry(4)),
     pipe: pipeGeometry(),
     cable: cableGeometry(),
   };
@@ -778,31 +798,32 @@ export function createPiles(layout: ArenaLayout): THREE.Group {
 
   group.name = "BuildingMaterial";
 
-  /** One merged mesh per shape for these piles, added to `into`. */
+  /**
+   * One merged mesh per shape for these piles, added to `into`; with `tile`,
+   * one per shape for each square of that size the pieces stand in, so the
+   * camera and each lamp's shadow draw only the squares they can see (one mesh
+   * the size of the map is never culled: every shadow map drew all of it).
+   */
   const build = (
     piles: readonly PileDefinition[],
     into: THREE.Object3D,
     label: string,
+    tile = 0,
   ): void => {
-    // (The three cuts of rock and the slabs are one mesh: same material, same
-    // attributes, so a heap of broken concrete costs one draw call.)
-    const parts: Record<string, THREE.BufferGeometry[]> = {
-      bag: [],
-      brick: [],
-      plank: [],
-      chunk: [],
-      rock: [],
-      pipe: [],
-      cable: [],
-    };
+    // (Bags, bricks, boards, rocks and slabs are one mesh: same material, same
+    // attributes, so a heap of them costs one draw call.)
+    const parts: Record<string, THREE.BufferGeometry[]> = {};
 
     for (const pile of piles) {
       for (const element of pile.elements) {
         const key = sourceOf(element);
+        const shape =
+          key === "chunk" || key === "pipe" || key === "cable" ? key : "piece";
+        const where = tile
+          ? `@${Math.floor((pile.x + element.x) / tile)},${Math.floor((pile.z + element.z) / tile)}`
+          : "";
 
-        parts[
-          key.startsWith("rock") || key.startsWith("slab") ? "rock" : key
-        ].push(
+        (parts[shape + where] ??= []).push(
           placed(
             pile.kind,
             sources[key],
@@ -816,8 +837,9 @@ export function createPiles(layout: ArenaLayout): THREE.Group {
       }
     }
 
-    for (const shape of Object.keys(parts)) {
-      const list = parts[shape];
+    for (const part of Object.keys(parts)) {
+      const list = parts[part];
+      const shape = part.split("@")[0];
 
       if (list.length === 0) {
         continue;
@@ -840,7 +862,7 @@ export function createPiles(layout: ArenaLayout): THREE.Group {
               : pieceMaterial,
       );
 
-      mesh.name = `${label}-${shape}`;
+      mesh.name = `${label}-${part}`;
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       into.add(mesh);
@@ -851,6 +873,7 @@ export function createPiles(layout: ArenaLayout): THREE.Group {
     layout.piles.filter((pile) => !pile.animated),
     group,
     "Piles",
+    PILE_TILE,
   );
 
   // A pile the game moves (a running generator) is a group of its own.

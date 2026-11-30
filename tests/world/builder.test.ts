@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { buildArena, createLadder } from "../../src/world/ArenaBuilder";
 import { PERIMETER_WALL_HEIGHT, ROOF_HIGH } from "../../src/world/ArenaLayout";
 import { CEILING_SLAB_MESHES } from "../../src/world/CeilingSlabMesh";
+import { PILE_TILE } from "../../src/world/PileMeshes";
 import { ARENA_LAYOUT } from "../../src/world/UpperFloorMap";
 import { rawSurfaceFor } from "../../src/world/materials/WallSurfaces";
 import { ventBlocks } from "../../src/world/Vents";
@@ -30,17 +31,27 @@ describe("Arena meshes", () => {
     (ARENA_LAYOUT.brokenSlabs?.length ?? 0);
   // Floors drawn as boxes (a broken slab's are collision only).
   const drawnPlatforms = ARENA_LAYOUT.platforms.filter((p) => !p.hidden);
-  /** Which merged mesh a piece is drawn in. */
+  /**
+   * Which merged mesh a piece is drawn in: bags, bricks, boards, rocks and
+   * slabs share one material and one mesh; chunks, pipes and cables have theirs.
+   */
   const drawnAs = (e: { shape: string }): string =>
-    e.shape === "slab" ? "rock" : e.shape;
-  // The piles are four merged meshes at most: bags, bricks, planks and chunks.
-  // A pile the game animates (a generator) has its own meshes: one per shape.
+    e.shape === "chunk" || e.shape === "pipe" || e.shape === "cable"
+      ? e.shape
+      : "piece";
+  // The piles are merged meshes, one for each of those in each square of the
+  // map (PILE_TILE) a piece stands in. A pile the game animates (a generator)
+  // has its own meshes: one for each of those, not cut into squares.
   const pileMeshes =
     new Set(
       ARENA_LAYOUT.piles
         .filter((p) => !p.animated)
-        // (Broken rock and slabs are one merged mesh.)
-        .flatMap((p) => p.elements.map(drawnAs)),
+        .flatMap((p) =>
+          p.elements.map(
+            (e) =>
+              `${drawnAs(e)}@${Math.floor((p.x + e.x) / PILE_TILE)},${Math.floor((p.z + e.z) / PILE_TILE)}`,
+          ),
+        ),
     ).size +
     ARENA_LAYOUT.piles
       .filter((p) => p.animated)
