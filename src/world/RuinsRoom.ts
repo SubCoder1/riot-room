@@ -3,6 +3,7 @@ import { Pieces, rng } from "./FittingPieces";
 import { groundPieces, surfaceUnder } from "./DebrisGround";
 import { halfExtents, type MapBuilder } from "./MapParts";
 import { meshExtent, meshVertices } from "./PileMeshes";
+import { type BrokenSlabDefinition, inSlab, slabAt } from "./BrokenSlab";
 
 /**
  * The Ruins: the room behind the collapsed vault entrance, a two-level
@@ -85,7 +86,67 @@ export function furnishRuins(map: MapBuilder, F: number): void {
     );
 
     slice.bottom = F - 0.5;
+    // Collision only, exactly as it was: it is drawn as the broken slab below.
+    slice.hidden = true;
   });
+
+  // The walkway drawn as one slab, broken where it broke (see BrokenSlab):
+  // its north edge on every slice and the steps between slices, eaten into
+  // unevenly from the top and from beneath, the outline wandering in and out
+  // of the slices' straight cut lines. Held whole where a railing post stands
+  // on it and over the girders bolted under it.
+  const deckSlab: BrokenSlabDefinition = {
+    id: "ruins-deck-broken",
+    materialId: "east-wing",
+    top: F,
+    thick: 0.5,
+    rects: DECK_EDGES.map((north, i) => ({
+      minX: X0 + i,
+      maxX: X0 + i + 1,
+      minZ: north,
+      maxZ: Z_WING,
+    })),
+    open: [
+      ...DECK_EDGES.map((north, i): [number, number, number, number] => [
+        X0 + i,
+        north,
+        X0 + i + 1,
+        north,
+      ]),
+      // The side of a slice that runs on past its neighbour's edge.
+      ...DECK_EDGES.slice(0, -1)
+        .map((north, i): [number, number, number, number] => [
+          X0 + i + 1,
+          Math.min(north, DECK_EDGES[i + 1]),
+          X0 + i + 1,
+          Math.max(north, DECK_EDGES[i + 1]),
+        ])
+        .filter(([, a, , b]) => b - a > 1e-6),
+    ],
+    pins: [
+      // Railing posts (see below), set into the slab.
+      ...[
+        [27.9, -17.1],
+        [28.7, -16.3],
+        [29.5, -15.5],
+        [30.4, -15.2],
+        [31.3, -15.1],
+        [23.1, -15.5],
+      ].map(([x, z]) => ({ x, z, r: 0.12, top: true, bottom: false })),
+      // Over the girders bolted under the edge: the underside they bear on.
+      ...[
+        [25.5, DECK_EDGES[3]],
+        [30.6, DECK_EDGES[8]],
+      ].flatMap(([x, north]) => [
+        { x, z: north + 0.7, r: 0.35, top: false, bottom: true },
+        { x, z: north + 0.2, r: 0.25, top: false, bottom: true },
+      ]),
+    ],
+    seed: 52817,
+    rust: [],
+  };
+
+  (map.build().brokenSlabs ??= []).push(deckSlab);
 
   // The lower level's walls, up to the room's own: north and east, and
   // nothing on the west (the platform of the north wing is its wall) or the
@@ -146,25 +207,6 @@ export function furnishRuins(map: MapBuilder, F: number): void {
       [random() * 0.22, random() * Math.PI * 2, random() * 0.22],
       pick(CONCRETE),
     );
-  const bar = (
-    into: PileElement[],
-    x: number,
-    y: number,
-    z: number,
-    length: number,
-    turn: [number, number, number],
-  ): void =>
-    put(
-      into,
-      "plank",
-      x,
-      y,
-      z,
-      [0.035, 0.035, length],
-      turn,
-      random() < 0.4 ? REBAR_BARE : REBAR,
-    );
-
   // ------------------------------------------------- the lower floor
   const pit: PileElement[] = [];
   const pitBoxes: Array<{
@@ -1030,68 +1072,6 @@ export function furnishRuins(map: MapBuilder, F: number): void {
   // ------------------------------------------------------- the upper floor
   const deck = new Pieces();
 
-  // The broken edge: chunks of floor hanging off the lip, bars bent out of it.
-  DECK_EDGES.forEach((north, i) => {
-    if (i === 6 || i === 7) return; // the hole
-
-    const x = X0 + i + 0.5;
-
-    // Two pieces of the floor's own thickness: one hanging off the lip, bent
-    // down (its upper part still in the broken face it tore from), and one
-    // that has slid up onto it and rests on the edge.
-    for (const [lift, drop, side, lying] of [
-      [-0.42, 1, 0.0, false],
-      [0.12, 0.7, 0.35, true],
-    ] as const) {
-      const size = (0.45 + random() * 0.45) * drop;
-
-      // The first still hangs from the lip, tipped down; the second came off
-      // the floor above and lies on the deck, flat, its far end over the edge.
-      deck.elements.push({
-        shape: "slab",
-        x: x + (random() - 0.5) * 0.4,
-        y: lying ? size * 0.2 : lift,
-        z: north + side,
-        sx: size * 0.55,
-        sy: size * 1.1,
-        sz: size * 1.5,
-        rx: lying ? (random() - 0.5) * 0.25 : 0.2 + random() * 0.5,
-        ry: random() * 0.8,
-        rz: lying
-          ? Math.PI / 2 + (random() - 0.5) * 0.3
-          : (random() - 0.5) * 1.2,
-        color: pick(FRACTURE),
-      });
-    }
-
-    // Reinforcement out of the broken face: a straight bar lying out
-    // horizontally from every slice, and on every other one a second bent
-    // down over the edge. (Each starts inside the concrete, at the slab's
-    // mid-thickness.)
-    const barX = x + (random() - 0.5) * 0.5;
-    const barLength = 0.6 + random() * 0.5;
-
-    bar(
-      deck.elements,
-      barX,
-      -0.25,
-      north + 0.2 - barLength / 2,
-      barLength + 0.4,
-      [0, (random() - 0.5) * 0.2, 0],
-    );
-
-    if (i % 2 === 1) {
-      bar(
-        deck.elements,
-        barX + 0.3,
-        -0.42,
-        north - 0.02,
-        0.9 + random() * 0.4,
-        [-0.9, (random() - 0.5) * 0.3, 0],
-      );
-    }
-  });
-
   // Two damaged girders bolted under the walkway at its edge: each is held by
   // a gusset plate under the floor, runs out past the broken edge and is bent
   // down at its end where the floor let go of it.
@@ -1114,57 +1094,6 @@ export function furnishRuins(map: MapBuilder, F: number): void {
       color: STEEL,
     });
   }
-
-  // The broken edge itself: an outer layer of chips, small stones and bricks
-  // packed against the face of each slice (half sunk into it), and rubble
-  // banked on the deck at the foot of the chunks that rest on the lip, so
-  // nothing there stands or hangs on bare edge. (A random stream of its own:
-  // the rest of the room's layout is not disturbed.)
-  const lipRandom = rng(9031);
-
-  DECK_EDGES.forEach((north, i) => {
-    if (i === 6 || i === 7) return; // the hole: a clean edge, no outer layer
-
-    for (let k = 0; k < 3; k++) {
-      const size = 0.1 + lipRandom() * 0.2;
-      const brick = lipRandom() < 0.2;
-
-      deck.elements.push({
-        shape: brick ? "brick" : "rock",
-        x: X0 + i + 0.06 + lipRandom() * 0.88,
-        y: -0.46 + lipRandom() * 0.4,
-        // Centred a little outside the face, so about a third is in it.
-        z: north - size * 0.15,
-        sx: brick ? 0.17 : size * 1.2,
-        sy: brick ? 0.07 : size * 0.85,
-        sz: brick ? 0.1 : size * 1.2,
-        rx: lipRandom() * 0.5,
-        ry: lipRandom() * Math.PI * 2,
-        rz: lipRandom() * 0.5,
-        color: brick
-          ? BRICK[Math.floor(lipRandom() * BRICK.length)]
-          : FRACTURE[Math.floor(lipRandom() * FRACTURE.length)],
-      });
-    }
-
-    for (let k = 0; k < 1; k++) {
-      const size = 0.14 + lipRandom() * 0.18;
-
-      deck.elements.push({
-        shape: "rock",
-        x: X0 + i + 0.1 + lipRandom() * 0.8,
-        y: size * 0.3,
-        z: north + 0.3 + lipRandom() * 0.5,
-        sx: size * 1.3,
-        sy: size * 0.8,
-        sz: size * 1.2,
-        rx: lipRandom() * 0.5,
-        ry: lipRandom() * Math.PI * 2,
-        rz: lipRandom() * 0.5,
-        color: CONCRETE[Math.floor(lipRandom() * CONCRETE.length)],
-      });
-    }
-  });
 
   // Railings: some posts stand with a rail, some are bent, some are gone.
   const posts: Array<[number, number, "ok" | "bent"]> = [
@@ -1731,6 +1660,226 @@ export function furnishRuins(map: MapBuilder, F: number): void {
 
   settle(deckPile.elements);
   groundPieces(deckPile.elements, true);
+
+  // The broken edge's steel and the pieces still hanging from it: added
+  // after the fitting is made (which lifts pieces by their boxes), each set
+  // exactly where it is worked out.
+  deckPile.elements.push(...brokenEdgeSteel(deckSlab, F));
+}
+
+/**
+ * The reinforcement of the walkway's broken edge and the pieces of it still
+ * hanging there. Bars run in the slab at their cover (a top mat and a bottom
+ * mat, at uneven spacing, not every one where the break is) and come out of
+ * the concrete only where it has really gone: some run on out straight, some
+ * bend down where they were pulled, some are snapped short. A few broken
+ * pieces of the slab hang from the edge on their bars, their upper end still
+ * in the break. Deck-local: y is from the walkway's top (F).
+ */
+function brokenEdgeSteel(def: BrokenSlabDefinition, F: number): PileElement[] {
+  const random = rng(60613);
+  const out: PileElement[] = [];
+  const STEEL_BARS = [REBAR, 0x4a3426, 0x3d3a37, 0x55402e];
+  type P3 = [number, number, number];
+  const solid = (p: P3): boolean => inSlab(def, p[0], p[1], p[2]);
+  const segment = (a: P3, b: P3, thick: number, color: number): void => {
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const dz = b[2] - a[2];
+    const length = Math.hypot(dx, dy, dz);
+
+    if (length < 0.01) return;
+
+    out.push({
+      shape: "pipe",
+      x: (a[0] + b[0]) / 2,
+      y: (a[1] + b[1]) / 2 - F,
+      z: (a[2] + b[2]) / 2,
+      // A touch long, so the lengths of a bent bar meet at the bend.
+      sx: length + thick * 0.5,
+      sy: thick,
+      sz: thick,
+      rx: 0,
+      ry: Math.atan2(-dz, dx),
+      rz: Math.asin(dy / length),
+      color,
+    });
+  };
+
+  /**
+   * A bar from `from` (in the concrete) along `dir` (horizontal, unit): it
+   * is drawn from 12 cm inside the break to where it ends in the open.
+   */
+  const lay = (from: P3, dir: P3, thick: number): void => {
+    if (!solid(from)) return;
+
+    let q = from;
+    let n = 0;
+
+    // To where it leaves the concrete.
+    while (solid(q) && n++ < 300) {
+      q = [q[0] + dir[0] * 0.01, q[1], q[2] + dir[2] * 0.01];
+    }
+
+    // It never came out (it runs on in the slab), or it would leave the slab
+    // through its whole end (an edge against a wall): nothing shows.
+    if (n >= 300 || !slabAt(def, q[0], q[2])) return;
+
+    const start: P3 = [q[0] - dir[0] * 0.12, q[1], q[2] - dir[2] * 0.12];
+    const color = STEEL_BARS[Math.floor(random() * STEEL_BARS.length)];
+    const fate = random();
+    const points: P3[] = [start, q];
+
+    if (fate < 0.3) {
+      // Snapped short at the face.
+      const l = 0.03 + random() * 0.07;
+
+      points.push([q[0] + dir[0] * l, q[1] - l * 0.1, q[2] + dir[2] * l]);
+    } else if (fate < 0.62) {
+      // Run on out straight, sagging a little at its free end.
+      const l = 0.15 + random() * 0.4;
+      const side = (random() - 0.5) * 0.12;
+
+      points.push([
+        q[0] + dir[0] * l * 0.55 - dir[2] * side * 0.4,
+        q[1] - l * 0.03,
+        q[2] + dir[2] * l * 0.55 + dir[0] * side * 0.4,
+      ]);
+      points.push([
+        q[0] + dir[0] * l - dir[2] * side,
+        q[1] - l * 0.12,
+        q[2] + dir[2] * l + dir[0] * side,
+      ]);
+    } else {
+      // Pulled down when the concrete under it fell: out a little, a bend,
+      // then down, kinked partway.
+      const l1 = 0.05 + random() * 0.14;
+      const drop = 0.2 + random() * 0.4;
+      const knee: P3 = [q[0] + dir[0] * l1, q[1] - 0.02, q[2] + dir[2] * l1];
+      const side = (random() - 0.5) * 0.1;
+
+      points.push(knee);
+      points.push([
+        knee[0] + dir[0] * 0.06 - dir[2] * side,
+        knee[1] - drop * 0.55,
+        knee[2] + dir[2] * 0.06 + dir[0] * side,
+      ]);
+      points.push([
+        knee[0] + dir[0] * (0.04 + random() * 0.1) - dir[2] * side * 2,
+        knee[1] - drop,
+        knee[2] + dir[2] * (0.04 + random() * 0.1) + dir[0] * side * 2,
+      ]);
+    }
+
+    for (let i = 1; i < points.length; i++) {
+      segment(points[i - 1], points[i], thick, color);
+    }
+
+    def.rust.push([start[0], start[1], start[2], q[0], q[1], q[2]]);
+  };
+
+  // Main bars, north-south, out of the north edges: two mats, irregular
+  // spacing, not all of them showing.
+  for (let x = X0 + 0.12; x < X1 - 0.08; x += 0.2 + random() * 0.22) {
+    if (random() < 0.3) continue;
+
+    const slice = Math.min(DECK_EDGES.length - 1, Math.floor(x - X0));
+    const y = F - (random() < 0.5 ? 0.055 : 0.445) + (random() - 0.5) * 0.02;
+
+    lay([x, y, DECK_EDGES[slice] + 1.0], [0, 0, -1], 0.014 + random() * 0.01);
+  }
+
+  // Distribution bars, east-west, out of the sides where a slice runs on
+  // past its neighbour.
+  DECK_EDGES.slice(0, -1).forEach((north, i) => {
+    const next = DECK_EDGES[i + 1];
+    const from = Math.min(north, next);
+    const to = Math.max(north, next);
+
+    if (to - from < 0.3) return;
+
+    // Out of the longer slice (the one reaching further north), across the step.
+    const dir: P3 = north < next ? [1, 0, 0] : [-1, 0, 0];
+    const x = X0 + i + 1 - dir[0] * 0.8;
+
+    for (let z = from + 0.1; z < to - 0.05; z += 0.25 + random() * 0.25) {
+      if (random() < 0.35) continue;
+
+      const y = F - (random() < 0.5 ? 0.07 : 0.43);
+
+      lay([x, y, z], dir, 0.012 + random() * 0.008);
+    }
+  });
+
+  // Pieces of the slab still hanging from the edge: where the underside has
+  // broken back a long way, a plate of the slab tipped down over the edge,
+  // its upper end still in the break (held by its bars).
+  const hung: number[] = [];
+
+  for (let n = 0; n < 60 && hung.length < 4; n++) {
+    const i = Math.floor(random() * DECK_EDGES.length);
+
+    if (i === 6 || i === 7) continue; // the hole: nothing hangs there
+
+    const x = X0 + i + 0.2 + random() * 0.6;
+
+    // Not over a girder, nor beside another hanging piece.
+    if (Math.abs(x - 25.5) < 0.55 || Math.abs(x - 30.6) < 0.55) continue;
+    if (hung.some((h) => Math.abs(h - x) < 1.4)) continue;
+
+    // Where the edge is at this x, at mid-thickness.
+    let z = DECK_EDGES[i] + 0.8;
+
+    while (solid([x, F - 0.25, z]) && z > DECK_EDGES[i] - 0.1) z -= 0.01;
+
+    if (z > DECK_EDGES[i] + 0.75) continue;
+
+    const s = slabAt(def, x, z + 0.06);
+
+    if (!s || s.top - s.bottom < 0.12) continue;
+
+    const tilt = 0.55 + random() * 0.6;
+    const length = 0.32 + random() * 0.3;
+    const width = 0.28 + random() * 0.3;
+    const thick = 0.12 + random() * 0.08;
+    const embed = 0.07;
+    // Along it, from its top end (in the break) down and out.
+    const down: P3 = [0, -Math.sin(tilt), -Math.cos(tilt)];
+    const top: P3 = [x, (s.top + s.bottom) / 2, z + 0.04];
+    const cx = top[0];
+    const cy = top[1] + down[1] * (length / 2 - embed);
+    const cz = top[2] + down[2] * (length / 2 - embed);
+
+    out.push({
+      shape: "slab",
+      x: cx,
+      y: cy - F,
+      z: cz,
+      sx: width,
+      sy: thick,
+      sz: length,
+      // Its local -z (its top end) toward the break.
+      rx: -tilt,
+      ry: (random() - 0.5) * 0.35,
+      rz: (random() - 0.5) * 0.2,
+      color: CONCRETE[Math.floor(random() * CONCRETE.length)],
+    });
+    hung.push(x);
+
+    // The bars it hangs on: out of the break and into it.
+    for (const off of [-width * 0.3, width * 0.25]) {
+      const color = STEEL_BARS[Math.floor(random() * STEEL_BARS.length)];
+
+      segment(
+        [x + off, top[1] + 0.02, z + 0.1],
+        [x + off * 0.9, top[1] + down[1] * 0.16, top[2] + down[2] * 0.16],
+        0.016,
+        color,
+      );
+    }
+  }
+
+  return out;
 }
 
 /**
