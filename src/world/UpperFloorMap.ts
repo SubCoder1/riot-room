@@ -125,6 +125,9 @@ const HIGH_BALCONY = 5.2;
 const WALL_TO_MID = ROOF_MID - ROOF_THICKNESS - F;
 const WALL_TO_HIGH = ROOF_HIGH - ROOF_THICKNESS - F;
 
+/** The id prefix of every fitting drawn in the Ruins (the pit, the chamber, the Venom rooms). */
+export const RUINS_FITTINGS_PREFIX = "fittings-ruins-";
+
 function createUpperFloor(): ArenaLayout {
   const map = new MapBuilder(ARENA_WIDTH, ARENA_DEPTH);
   const X = ARENA_HALF_X;
@@ -1915,6 +1918,17 @@ function createUpperFloor(): ArenaLayout {
   furnishPowerFeeds(map);
   furnishGroundDamage(map);
   furnishDebris(map);
+
+  // The Ruins (the pit, its deck, the sunk chamber and the Venom installation)
+  // stop shots and throws at what is drawn there: every pipe, beam, fallen
+  // column piece, lodged fragment and piece of equipment of any size, not only
+  // what has a body's collision box. Done last, on the pieces where they
+  // finally lie.
+  for (const pile of layout.piles) {
+    if (pile.id.startsWith(RUINS_FITTINGS_PREFIX)) {
+      map.addShotBlocksAlong(pile.id, pile.baseY, pile.elements);
+    }
+  }
 
   // The one spawn area is the north-west yard, on the ground floor: two fixed
   // spots on the open stretch between its stairs, its cover and its lamp post,

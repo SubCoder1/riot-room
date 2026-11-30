@@ -1,10 +1,105 @@
+import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 
 import { ArenaCollision } from "../../src/world/ArenaCollision";
-import { ARENA_LAYOUT } from "../../src/world/UpperFloorMap";
+import {
+  ARENA_LAYOUT,
+  RUINS_FITTINGS_PREFIX,
+} from "../../src/world/UpperFloorMap";
 
 const world = new ArenaCollision();
 const F = 4;
+
+describe("The Ruins stop shots and throws at what is drawn there", () => {
+  const pieces = ARENA_LAYOUT.piles
+    .filter((p) => p.id.startsWith(RUINS_FITTINGS_PREFIX))
+    .flatMap((pile) => pile.elements.map((e, index) => ({ pile, e, index })))
+    .filter(({ e }) => {
+      const [, mid, long] = [e.sx, e.sy, e.sz].sort((a, b) => a - b);
+
+      return (e.shape === "pipe" || e.shape === "plank") && long >= 1 && mid >= 0.06;
+    });
+  /** A point along a piece's length (`t` from -0.5 to 0.5), and its long axis. */
+  const along = (
+    { pile, e }: (typeof pieces)[number],
+    t: number,
+  ): { at: THREE.Vector3; axis: THREE.Vector3 } => {
+    const sizes = [e.sx, e.sy, e.sz];
+    const long = sizes.indexOf(Math.max(...sizes));
+    const axis = new THREE.Vector3(
+      long === 0 ? 1 : 0,
+      long === 1 ? 1 : 0,
+      long === 2 ? 1 : 0,
+    ).applyEuler(new THREE.Euler(e.rx, e.ry, e.rz));
+    const at = new THREE.Vector3(e.x, pile.baseY + e.y, e.z).addScaledVector(
+      axis,
+      t * sizes[long],
+    );
+
+    return { at, axis };
+  };
+
+  it("has long pipes and beams to test (the chamber is full of them)", () => {
+    expect(pieces.length).toBeGreaterThan(40);
+  });
+
+  it("every pipe and beam stops a shot along its whole length", () => {
+    const open: string[] = [];
+
+    for (const piece of pieces) {
+      for (const t of [-0.4, 0, 0.4]) {
+        const { at } = along(piece, t);
+
+        if (
+          !world.segmentBlocked(at.x, at.y, at.z, at.x, at.y + 0.01, at.z)
+        ) {
+          open.push(`${piece.pile.id} #${piece.index} at ${t}`);
+        }
+      }
+    }
+
+    expect(open).toEqual([]);
+  });
+
+  it("a turned piece's blocks follow it: the air beside its middle stays open to it", () => {
+    const shots = ARENA_LAYOUT.shotSolids ?? [];
+    const crowded: string[] = [];
+
+    for (const piece of pieces) {
+      const { at, axis } = along(piece, 0);
+      const flat = Math.hypot(axis.x, axis.z);
+
+      // Only pieces that run at a slant (a leaning timber, a sloping pipe).
+      if (Math.abs(axis.y) < 0.2 || Math.abs(axis.y) > 0.95 || flat < 0.2) {
+        continue;
+      }
+
+      // Across it, level, well clear of its thickness.
+      const [, mid] = [piece.e.sx, piece.e.sy, piece.e.sz].sort((a, b) => a - b);
+      const side = new THREE.Vector3(-axis.z, 0, axis.x).normalize();
+      const p = at.clone().addScaledVector(side, mid / 2 + 0.3);
+      // Off along its slope too: a level step from its middle is beside it.
+      const own = `${piece.pile.id}-shot-${piece.index}-`;
+
+      for (const b of shots) {
+        if (
+          b.id.startsWith(own) &&
+          p.x >= b.minX &&
+          p.x <= b.maxX &&
+          p.z >= b.minZ &&
+          p.z <= b.maxZ &&
+          p.y >= (b.bottom ?? 0) &&
+          p.y <= b.height
+        ) {
+          crowded.push(`${piece.pile.id} #${piece.index}`);
+          break;
+        }
+      }
+    }
+
+    expect(crowded).toEqual([]);
+  });
+});
 
 describe("Shot blocks for drawn-only props", () => {
   it("a line through a barracks seat is stopped, a line over it is not", () => {
@@ -27,6 +122,10 @@ describe("Shot blocks for drawn-only props", () => {
     const overhead = /^(fittings-server-|steel-catwalk-|halogen-wall-)/;
 
     for (const b of ARENA_LAYOUT.shotSolids ?? []) {
+      // (The Ruins' blocks follow their pieces, down into the sunk chamber:
+      // see below.)
+      if (b.id.startsWith(RUINS_FITTINGS_PREFIX)) continue;
+
       if (overhead.test(b.id)) {
         expect(b.bottom, b.id).toBeGreaterThanOrEqual(F);
       } else {

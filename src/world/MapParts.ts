@@ -149,19 +149,27 @@ export interface RailingOptions {
  * ArenaLayout, so the map stays easy to rearrange.
  */
 /** Half the size of a piece's turned box along each world axis. */
-export function halfExtents(e: PileElement): [number, number, number] {
+/**
+ * The rotation matrix of a piece's XYZ Euler turn: rows are world x, y, z,
+ * columns its own x, y, z axes (so column k is where its axis k points).
+ */
+function rotationRows(e: PileElement): number[][] {
   const ca = Math.cos(e.rx);
   const sa = Math.sin(e.rx);
   const cb = Math.cos(e.ry);
   const sb = Math.sin(e.ry);
   const cc = Math.cos(e.rz);
   const sc = Math.sin(e.rz);
-  // The rotation matrix of an XYZ Euler turn (rows are world x, y, z).
-  const m = [
+
+  return [
     [cb * cc, -cb * sc, sb],
     [ca * sc + sa * sb * cc, ca * cc - sa * sb * sc, -sa * cb],
     [sa * sc - ca * sb * cc, sa * cc + ca * sb * sc, ca * cb],
   ];
+}
+
+export function halfExtents(e: PileElement): [number, number, number] {
+  const m = rotationRows(e);
   const s = [e.sx / 2, e.sy / 2, e.sz / 2];
 
   return m.map((row) =>
@@ -1687,6 +1695,79 @@ export class MapBuilder {
         `${id}-shot-${i}`,
       );
     }
+  }
+
+  /**
+   * Makes every substantial piece of a drawn fitting stop shots, throws and
+   * sight (never a body), each by its own shape: a piece that lies square to
+   * the axes is one block round it; a turned one (a sloping pipe, a leaning
+   * timber, a fallen column) is cut along its length into short blocks that
+   * follow it, so the open air beside it stays open. Pieces shorter than
+   * `minLength` or thinner across than `minThick` (wire, a pencil, a sheet of
+   * paper) and soft cables are left out. `baseY` is the fitting's floor.
+   * Returns how many blocks were added.
+   */
+  public addShotBlocksAlong(
+    id: string,
+    baseY: number,
+    elements: readonly PileElement[],
+    { minLength = 0.35, minThick = 0.05 } = {},
+  ): number {
+    const solids = (this.layout.shotSolids ??= []);
+    const before = solids.length;
+
+    elements.forEach((e, i) => {
+      if (e.shape === "cable") {
+        return;
+      }
+
+      const sizes = [e.sx, e.sy, e.sz];
+      const sorted = [...sizes].sort((a, b) => a - b);
+
+      if (sorted[2] < minLength || sorted[1] < minThick) {
+        return;
+      }
+
+      const m = rotationRows(e);
+      const long = sizes.indexOf(sorted[2]);
+      // Square to the axes: every one of its own axes lies along a world axis.
+      const square = [0, 1, 2].every(
+        (k) =>
+          Math.max(Math.abs(m[0][k]), Math.abs(m[1][k]), Math.abs(m[2][k])) >
+          0.98,
+      );
+      const step = square ? sorted[2] : Math.max(sorted[1], 0.1);
+      const pieces = Math.max(1, Math.round(sorted[2] / step));
+      const part: PileElement = {
+        ...e,
+        sx: long === 0 ? sorted[2] / pieces : e.sx,
+        sy: long === 1 ? sorted[2] / pieces : e.sy,
+        sz: long === 2 ? sorted[2] / pieces : e.sz,
+      };
+      const [hx, hy, hz] = halfExtents(part);
+
+      for (let k = 0; k < pieces; k++) {
+        const along = ((k + 0.5) / pieces - 0.5) * sorted[2];
+        const x = e.x + m[0][long] * along;
+        const y = baseY + e.y + m[1][long] * along;
+        const z = e.z + m[2][long] * along;
+
+        solids.push({
+          kind: "box",
+          id: `${id}-shot-${i}-${k}`,
+          role: "prop",
+          hidden: true,
+          minX: x - hx,
+          maxX: x + hx,
+          minZ: z - hz,
+          maxZ: z + hz,
+          bottom: y - hy,
+          height: y + hy,
+        });
+      }
+    });
+
+    return solids.length - before;
   }
 
   /**
