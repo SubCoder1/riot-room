@@ -319,8 +319,24 @@ export class ArenaCollision {
       return this.loose;
     }
 
-    return this.loose.length ? [...list, ...this.loose] : list;
+    if (!this.loose.length) {
+      return list;
+    }
+
+    // (The cell's solids and the loose ones, joined once and kept: joined
+    // anew on every query, a line's test made an array every 10 cm of it.)
+    let joined = this.withLoose.get(list);
+
+    if (!joined) {
+      joined = [...list, ...this.loose];
+      this.withLoose.set(list, joined);
+    }
+
+    return joined;
   }
+
+  /** Each cell's solids with the loose ones after them (see `near`). */
+  private readonly withLoose = new Map<Solid[], Solid[]>();
 
   /**
    * The underside of the lowest solid over (x, z) that starts at or above
@@ -357,6 +373,8 @@ export class ArenaCollision {
    */
   public addMovable(solid: BoxSolid): void {
     this.solids.push(solid);
+    // (A cell's list changes: its joined copy is made again when next asked.)
+    this.withLoose.clear();
 
     for (
       let j = this.cellIndex(solid.minZ - CELL_REACH);
@@ -1164,54 +1182,12 @@ export class ArenaCollision {
   ): number {
     const length = Math.hypot(bx - ax, by - ay, bz - az);
     const samples = Math.max(1, Math.ceil(length / 0.1));
-    const blockedAt = (t: number): boolean => {
-      const x = ax + (bx - ax) * t;
-      const y = ay + (by - ay) * t;
-      const z = az + (bz - az) * t;
-
-      const props =
-        this.shotCells.get(
-          this.shotCellIndex(z) * CELL_STRIDE + this.shotCellIndex(x),
-        ) ??
-        NO_PROPS;
-
-      for (const prop of props) {
-        if (
-          x >= prop.minX &&
-          x <= prop.maxX &&
-          z >= prop.minZ &&
-          z <= prop.maxZ &&
-          y >= (prop.bottom ?? 0) &&
-          y <= prop.height
-        ) {
-          return true;
-        }
-      }
-
-      for (const solid of this.near(x, z, 0)) {
-        // A little tolerance so grazing a top edge is not a block.
-        if (
-          this.solidHeight(solid, x, z, 0) > y + 0.02 &&
-          this.solidBottom(solid) <= y &&
-          // A framework (a loaded shelf) stops a line only inside its parts.
-          (solid.kind !== "box" ||
-            !solid.frame ||
-            solid.frame.some(
-              (part) =>
-                x >= part.minX &&
-                x <= part.maxX &&
-                z >= part.minZ &&
-                z <= part.maxZ &&
-                y >= part.minY &&
-                y <= part.maxY,
-            ))
-        ) {
-          return true;
-        }
-      }
-
-      return false;
-    };
+    const blockedAt = (t: number): boolean =>
+      this.pointBlocked(
+        ax + (bx - ax) * t,
+        ay + (by - ay) * t,
+        az + (bz - az) * t,
+      );
 
     for (let i = 0; i <= samples; i++) {
       if (!blockedAt(i / samples)) {
@@ -1243,6 +1219,69 @@ export class ArenaCollision {
     }
 
     return 1;
+  }
+
+  /**
+   * Whether a point is inside something that stops a line: a shot-stopping
+   * prop, or a solid (its top grazed by 2 cm is clear; a framework only in its
+   * parts). Every sample of every line asks this: it makes nothing new.
+   */
+  private pointBlocked(x: number, y: number, z: number): boolean {
+    const props =
+      this.shotCells.get(
+        this.shotCellIndex(z) * CELL_STRIDE + this.shotCellIndex(x),
+      ) ?? NO_PROPS;
+
+    for (let k = 0; k < props.length; k++) {
+      const prop = props[k];
+
+      if (
+        x >= prop.minX &&
+        x <= prop.maxX &&
+        z >= prop.minZ &&
+        z <= prop.maxZ &&
+        y >= (prop.bottom ?? 0) &&
+        y <= prop.height
+      ) {
+        return true;
+      }
+    }
+
+    const solids = this.near(x, z, 0);
+
+    for (let k = 0; k < solids.length; k++) {
+      const solid = solids[k];
+
+      // A little tolerance so grazing a top edge is not a block.
+      if (
+        !(this.solidHeight(solid, x, z, 0) > y + 0.02) ||
+        !(this.solidBottom(solid) <= y)
+      ) {
+        continue;
+      }
+
+      // A framework (a loaded shelf) stops a line only inside its parts.
+      if (solid.kind !== "box" || !solid.frame) {
+        return true;
+      }
+
+      for (let p = 0; p < solid.frame.length; p++) {
+        const part = solid.frame[p];
+
+        if (
+          x >= part.minX &&
+          x <= part.maxX &&
+          z >= part.minZ &&
+          z <= part.maxZ &&
+          y >= part.minY &&
+          y <= part.maxY
+        ) {
+          return true;
+        }
+      }
+    }
+
+    return false;
   }
 
   /** Distance from (x, z) to the nearest solid footprint (0 if inside one). */

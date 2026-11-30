@@ -109,6 +109,9 @@ export const VENT_CELL = 0.6;
 /** How far past a grate's edge a player may stand and still use it (m). */
 const GRATE_REACH = 0.25;
 
+/** Each network's blocks, for `findGrate` (a network never changes). */
+const grateBlocks = new WeakMap<VentNetwork, VentBlock[]>();
+
 /**
  * The grate a body at (x, z) is standing on (or at the very edge of), or null.
  * It must be on a block of grating: a spot left as plain floor (a ladder's
@@ -120,7 +123,15 @@ export function findGrate(
   z: number,
   reach = GRATE_REACH,
 ): VentGrate | null {
-  const onBlock = ventBlocks(network).some(
+  // (Asked every frame: the network's blocks are cut once and kept.)
+  let blocks = grateBlocks.get(network);
+
+  if (!blocks) {
+    blocks = ventBlocks(network);
+    grateBlocks.set(network, blocks);
+  }
+
+  const onBlock = blocks.some(
     (b) =>
       x >= b.minX - reach &&
       x <= b.maxX + reach &&
