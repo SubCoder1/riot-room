@@ -124,18 +124,23 @@ function scrap(p: Pieces, random: () => number, x: number, z: number): void {
     // A pipe offcut.
     p.bar(x, 0.03, z, 0.3 + random() * 0.4, 0.05, pick(PIPE), random() * 3);
   } else {
-    // A cable end with a stripped tail.
+    // A cable end with a stripped tail: the bare core out of its end, bent a
+    // little aside.
     const turn = random() * 3;
+    const length = 0.5 + random() * 0.5;
+    const endX = x + Math.cos(turn) * (length / 2);
+    const endZ = z - Math.sin(turn) * (length / 2);
+    const bend = turn + 0.3;
 
-    p.cable(x, 0.015, z, 0.5 + random() * 0.5, 0.03, 0x2e3238, turn);
+    p.cable(x, 0.015, z, length, 0.03, 0x2e3238, turn);
     p.cable(
-      x + Math.cos(turn) * 0.3,
-      0.012,
-      z - Math.sin(turn) * 0.3,
+      endX + Math.cos(bend) * 0.06,
+      0.008,
+      endZ - Math.sin(bend) * 0.06,
       0.14,
       0.016,
       0xa8602c,
-      turn + 0.3,
+      bend,
     );
   }
 }

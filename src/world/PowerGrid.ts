@@ -168,10 +168,10 @@ function upTo(curve: XZ[], until: XZ): XZ[] {
 }
 
 /**
- * A loop of spare cable gathered on the floor, still part of the run: it
- * starts on the run at (ax, az), winds one and a half uneven, slightly oval
- * turns on the side `dir` (an angle), and is tied. The end of the spiral
- * lies on top of the first turn.
+ * A loop of spare cable gathered on the floor, still part of the run (and in
+ * its colour, `tone`): it starts on the run at (ax, az) and winds one and a
+ * half slightly oval turns inward on the side `dir` (an angle), each turn
+ * lying beside the last (never on it), and is tied across them.
  */
 function coil(
   p: Pieces,
@@ -180,18 +180,24 @@ function coil(
   dir: number,
   r = 0.26,
   d = 0.042,
+  tone = 0,
 ): void {
   const wob = lcg(Math.floor(ax * 31 + az * 17) + 7);
-  const squash = 0.72 + wob() * 0.2;
+  const squash = 0.78 + wob() * 0.12;
   const cx = ax + Math.cos(dir) * r;
   const cz = az + Math.sin(dir) * r * squash;
   const pts: XZ[] = [];
-  const steps = 18;
+  const steps = 30;
+  const turns = 1.5;
+  // Each turn sits a cable's width and a little more inside the last, so
+  // the turns lie side by side (the oval squash is allowed for).
+  const inward = (d * 1.5) / squash;
 
   for (let i = 0; i <= steps; i++) {
+    const u = i / steps;
     // Start at the anchor (opposite the centre from `dir`) and wind round.
-    const a = dir + Math.PI + (i / steps) * Math.PI * 3;
-    const rad = r * (1.0 - 0.3 * (i / steps)) * (0.92 + wob() * 0.16);
+    const a = dir + Math.PI + u * turns * Math.PI * 2;
+    const rad = (r - inward * turns * u) * (0.98 + wob() * 0.04);
 
     pts.push([cx + Math.cos(a) * rad, cz + Math.sin(a) * rad * squash]);
   }
@@ -200,13 +206,11 @@ function coil(
   pts[0] = [ax, az];
 
   for (let i = 1; i < pts.length; i++) {
-    // The first turn lies on the floor, the rest on top of it.
-    const y = i <= steps * 0.66 ? d / 2 + 0.004 : d * 1.5;
-
-    lay(p, pts[i - 1], pts[i], y, d, i);
+    lay(p, pts[i - 1], pts[i], d / 2 + 0.004, d, tone);
   }
 
-  p.box(cx + r * 0.75, d * 0.2, cz, 0.04, d * 2.2, 0.06, GRIME);
+  // The tie, across the turns on the far side.
+  p.box(cx + r * 0.8, d * 0.2, cz, 0.04, d * 1.3, 0.06 + inward * turns, GRIME);
 }
 
 /**
@@ -1297,9 +1301,9 @@ export function furnishPowerGrid(map: MapBuilder, floorY: number): void {
     cable3(
       q,
       [
-        gland(q, 8.14, 0.3, boxZ, "x", -1, D),
-        [8.08, 0.34, boxZ],
-        [wallX - 0.01, 0.5, boxZ - 0.03],
+        // (Out of the top of the plate, straight up the wall.)
+        gland(q, wallX, 0.45, boxZ, "y", 1, D),
+        [wallX, 0.62, boxZ - 0.02],
         [wallX, 0.85, boxZ - 0.15],
         [wallX, 1.15, -21.85],
         [wallX - 0.01, 1.33, -22.0],
@@ -2548,7 +2552,7 @@ function furnishPowerRoomWiring(map: MapBuilder, F: number): void {
     );
   }
 
-  coil(p, 1.8, -22.7, Math.PI / 2, 0.17, 0.032);
+  coil(p, 1.8, -22.7, Math.PI / 2, 0.17, 0.032, 3);
 
   map.createFitting("fittings-power-room-wiring", F, p.elements, []);
 }
