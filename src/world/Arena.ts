@@ -1,6 +1,6 @@
 import * as THREE from "three";
 
-import { buildArena } from "./ArenaBuilder";
+import { bakeBoxes, buildArena } from "./ArenaBuilder";
 import { ArenaCollision } from "./ArenaCollision";
 import { VAULT_WRECK_ID } from "./CollapsedEntrance";
 import { createCrimeTape } from "./CrimeTape";
@@ -386,7 +386,12 @@ export class Arena {
   }
 
   private buildArena(): void {
-    this.group.add(buildArena(this.layout));
+    const geometry = buildArena(this.layout);
+
+    // The plain walls, floors and props merged by material (a few dozen draws
+    // instead of some three hundred), drawn exactly as they were.
+    bakeBoxes(geometry);
+    this.group.add(geometry);
 
     // A pitch-black night: only a trace of sky light, so rooms and shadowed
     // corners stay dark and the halogen lamps carry the scene.

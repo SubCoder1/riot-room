@@ -1123,6 +1123,188 @@ export function createGlassPanes(layout: ArenaLayout): THREE.Group {
   return group;
 }
 
+/** The side of the squares the map's plain boxes are merged in (m). */
+const BOX_TILE = 16;
+
+/** Each material's twin for merged boxes (see bakeBoxes). */
+const bakedVariants = new Map<THREE.Material, THREE.Material>();
+
+/**
+ * The material a merged box mesh is drawn in: the material itself, or, for one
+ * whose wear reads its box's size and foot from the mesh (weathered, not
+ * `local` and not `mixed`), a twin that reads them from the vertices (the
+ * `aWxBox` attribute). Null for a material that cannot be merged unchanged.
+ */
+function bakedMaterial(material: THREE.Material): THREE.Material | null {
+  if (!material.userData.weathered) {
+    return material;
+  }
+
+  const key = material.customProgramCacheKey();
+  const wear = /\|wear:([a-z]+):(\d):/.exec(key);
+
+  if (!wear || wear[1] === "mixed" || wear[2] === "1") {
+    return null;
+  }
+
+  let twin = bakedVariants.get(material);
+
+  if (!twin) {
+    twin = material.clone();
+    twin.onBeforeCompile = material.onBeforeCompile;
+    twin.customProgramCacheKey = () => `${key}|bakedBox`;
+    twin.userData = material.userData;
+    (twin as THREE.MeshStandardMaterial).defines = {
+      ...((material as THREE.MeshStandardMaterial).defines ?? {}),
+      WX_BAKED_BOX: "",
+    };
+    bakedVariants.set(material, twin);
+  }
+
+  return twin;
+}
+
+/**
+ * Merges the map's plain boxes (walls, floors, ledges, props: every scaled
+ * unit box `blockMesh` made, among `arena`'s own children) into one mesh per
+ * material for each square of the map they stand in: some three hundred
+ * separate meshes, each a draw in every pass (the camera's and each shadow
+ * map's), become a few dozen. Drawn exactly as before: the world texture's
+ * choice of face and the wear at a box's edges and foot read each box's size
+ * from its mesh, so each vertex carries its own box's (its normal scaled by
+ * the box, as the shaders saw it, and the wear's two numbers in `aWxBox`).
+ * Run on what `buildArena` made, before it is drawn.
+ */
+export function bakeBoxes(arena: THREE.Group): void {
+  const groups = new Map<string, { material: THREE.Material; meshes: THREE.Mesh[] }>();
+  const ids = new Map<THREE.Material, number>();
+
+  for (const child of arena.children) {
+    const mesh = child as THREE.Mesh;
+
+    if (
+      !mesh.isMesh ||
+      mesh.geometry !== unitBox ||
+      mesh.name !== "" ||
+      mesh.children.length > 0 ||
+      mesh.renderOrder !== 0 ||
+      Array.isArray(mesh.material) ||
+      mesh.material.transparent ||
+      // (Turned: never, from blockMesh; left alone if it ever is.)
+      mesh.rotation.x !== 0 ||
+      mesh.rotation.y !== 0 ||
+      mesh.rotation.z !== 0
+    ) {
+      continue;
+    }
+
+    const material = bakedMaterial(mesh.material);
+
+    if (!material) {
+      continue;
+    }
+
+    if (!ids.has(material)) {
+      ids.set(material, ids.size);
+    }
+
+    const key = [
+      ids.get(material),
+      mesh.castShadow ? 1 : 0,
+      mesh.receiveShadow ? 1 : 0,
+      Math.floor(mesh.position.x / BOX_TILE),
+      Math.floor(mesh.position.z / BOX_TILE),
+    ].join(",");
+    const group = groups.get(key) ?? { material, meshes: [] };
+
+    group.meshes.push(mesh);
+    groups.set(key, group);
+  }
+
+  const source = unitBox.getAttribute("position");
+  const sourceNormal = unitBox.getAttribute("normal");
+  const sourceUv = unitBox.getAttribute("uv");
+
+  for (const { material, meshes } of groups.values()) {
+    if (meshes.length < 2) {
+      continue;
+    }
+
+    const parts = meshes.map((mesh) => {
+      const { x: sx, y: sy, z: sz } = mesh.scale;
+      const { x: px, y: py, z: pz } = mesh.position;
+      const count = source.count;
+      const position = new Float32Array(count * 3);
+      const normal = new Float32Array(count * 3);
+      const box = new Float32Array(count * 2);
+
+      for (let i = 0; i < count; i++) {
+        const x = source.getX(i);
+        const y = source.getY(i);
+        const z = source.getZ(i);
+        const nx = sourceNormal.getX(i);
+        const ny = sourceNormal.getY(i);
+        const nz = sourceNormal.getZ(i);
+
+        position[i * 3] = px + x * sx;
+        position[i * 3 + 1] = py + y * sy;
+        position[i * 3 + 2] = pz + z * sz;
+        normal[i * 3] = nx * sx;
+        normal[i * 3 + 1] = ny * sy;
+        normal[i * 3 + 2] = nz * sz;
+
+        // The wear shader's own sums for this vertex of a scaled unit box.
+        const ax = Math.abs(x);
+        const ay = Math.abs(y);
+        const az = Math.abs(z);
+        const mx = Math.abs(nx);
+        const my = Math.abs(ny);
+        const mz = Math.abs(nz);
+        const qx = (0.5 - ax) * sx;
+        const qy = (0.5 - ay) * sy;
+        const qz = (0.5 - az) * sz;
+        const e =
+          my > Math.max(mx, mz)
+            ? Math.min(qx, qz)
+            : mx > mz
+              ? Math.min(qy, qz)
+              : Math.min(qx, qy);
+        const inBox = Math.max(ax, ay, az) < 0.5001;
+
+        box[i * 2] = inBox ? Math.max(e, 0) : 9;
+        box[i * 2 + 1] = inBox ? (y + 0.5) * sy : 9;
+      }
+
+      const geometry = new THREE.BufferGeometry();
+
+      geometry.setAttribute("position", new THREE.BufferAttribute(position, 3));
+      geometry.setAttribute("normal", new THREE.BufferAttribute(normal, 3));
+      geometry.setAttribute("uv", sourceUv.clone());
+      geometry.setAttribute("aWxBox", new THREE.BufferAttribute(box, 2));
+      geometry.setIndex(unitBox.index);
+
+      return geometry;
+    });
+
+    const merged = mergeGeometries(parts, false);
+
+    for (const part of parts) {
+      part.dispose();
+    }
+
+    const out = new THREE.Mesh(merged, material);
+
+    out.castShadow = meshes[0].castShadow;
+    out.receiveShadow = meshes[0].receiveShadow;
+
+    for (const mesh of meshes) {
+      arena.remove(mesh);
+    }
+
+    arena.add(out);
+  }
+}
+
 /** The whole map as one group. */
 export function buildArena(layout: ArenaLayout): THREE.Group {
   const arena = new THREE.Group();

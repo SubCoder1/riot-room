@@ -142,7 +142,13 @@ const vertex = (local: boolean, mixed: boolean): string => /* glsl */ `
     vWxHalf = aWearB;
     vWxEdge = 9.0;
     vWxBase = 9.0;`
-        : `vec3 wxs = vec3(
+        : `#ifdef WX_BAKED_BOX
+    // Boxes merged into one mesh: each vertex carries what its own box
+    // worked out below (see bakeBoxes in ArenaBuilder).
+    vWxEdge = aWxBox.x;
+    vWxBase = aWxBox.y;
+    #else
+    vec3 wxs = vec3(
       length( modelMatrix[ 0 ].xyz ),
       length( modelMatrix[ 1 ].xyz ),
       length( modelMatrix[ 2 ].xyz )
@@ -158,7 +164,8 @@ const vertex = (local: boolean, mixed: boolean): string => /* glsl */ `
       wxBox = false;
     #endif
     vWxEdge = wxBox ? max( wxe, 0.0 ) : 9.0;
-    vWxBase = wxBox ? ( position.y + 0.5 ) * wxs.y : 9.0;`
+    vWxBase = wxBox ? ( position.y + 0.5 ) * wxs.y : 9.0;
+    #endif`
     }
   }
 `;
@@ -652,7 +659,9 @@ export function weather<T extends THREE.MeshStandardMaterial>(
       .replace(
         "#include <common>",
         `#include <common>\n${COMMON(mixed)}${
-          mixed ? "attribute vec4 aWearA;\nattribute vec3 aWearB;\n" : ""
+          mixed
+            ? "attribute vec4 aWearA;\nattribute vec3 aWearB;\n"
+            : "#ifdef WX_BAKED_BOX\nattribute vec2 aWxBox;\n#endif\n"
         }`,
       )
       .replace(
