@@ -1,3 +1,4 @@
+import type { FramePart } from "./ArenaLayout";
 import { Pieces, rng } from "./FittingPieces";
 import type { MapBuilder } from "./MapParts";
 import { CHAMBER_FLOOR } from "./RuinsChamber";
@@ -61,6 +62,106 @@ export const LAB_TUBE = {
   /** Underside of the cap over the glass. */
   capY: MAIN_UNDER - 0.23,
 } as const;
+
+/**
+ * Where the tube's glass is gone, at angle `a` (round the tube, as `breach`)
+ * and `y` metres up the glass from its foot: the breach (from near its foot
+ * to a little over a big man's head: the tall glass above it is cracked but
+ * whole), and a smaller piece punched out round the side. VenomBreach cuts
+ * the drawn glass by it; the tube's collision leaves the same holes open.
+ */
+export function labGlassGone(a: number, y: number): boolean {
+  const wrap = (v: number): number => Math.atan2(Math.sin(v), Math.cos(v));
+  const phi = wrap(a - LAB_TUBE.breach);
+  const o = Math.abs(phi);
+  const u = y / 2.4;
+  const half = 1.12 + 0.12 * Math.sin(u * 9 + 1) - 0.5 * (u - 0.5) ** 2;
+  const bottom =
+    0.12 + 0.14 * Math.abs(Math.sin(phi * 7 + 0.5)) + 0.44 * (o / 1.1) ** 2;
+  const top =
+    2.35 -
+    0.17 * Math.abs(Math.sin(phi * 5.3)) -
+    0.34 * Math.max(0, 1 - o / 1.0) +
+    0.12 * Math.sin(phi * 11);
+
+  if (o < half && y > bottom && y < top) return true;
+
+  const o2 = Math.abs(wrap(a - (LAB_TUBE.breach + 2.15)));
+
+  return o2 < 0.2 + 0.06 * Math.sin(y * 11) && y > 0.95 && y < 1.3;
+}
+
+/** Columns round the tube's collision shell, and the height of each part. */
+const SHELL_COLUMNS = 36;
+const SHELL_STEP = 0.2;
+
+/**
+ * The tube as a framework (in the chamber's own terms, its floor at 0): the
+ * plinth and collar under the glass, the cap over it, and the glass as a
+ * shell of upright parts round it, each column's glass split where it is
+ * gone. The shell is 12 cm thick (more than a line's 10 cm sampling step, so
+ * a fast grenade cannot skip through it); each part is the box round its
+ * stretch of the curve.
+ */
+export function tubeFrame(): FramePart[] {
+  const T = LAB_TUBE;
+  const glassH = T.top - T.base;
+  const rOut = T.r + 0.02;
+  const rIn = T.r - 0.1;
+  const parts: FramePart[] = [
+    {
+      minX: T.x - 0.9,
+      maxX: T.x + 0.9,
+      minZ: T.z - 0.9,
+      maxZ: T.z + 0.9,
+      minY: 0,
+      maxY: T.base,
+    },
+    {
+      minX: T.x - 0.82,
+      maxX: T.x + 0.82,
+      minZ: T.z - 0.82,
+      maxZ: T.z + 0.82,
+      minY: T.top,
+      maxY: T.top + 0.3,
+    },
+  ];
+
+  for (let i = 0; i < SHELL_COLUMNS; i++) {
+    const a0 = (i / SHELL_COLUMNS) * Math.PI * 2;
+    const a1 = ((i + 1) / SHELL_COLUMNS) * Math.PI * 2;
+    const mid = (a0 + a1) / 2;
+    const corners = [a0, mid, a1].flatMap((a) =>
+      [rIn, rOut].map((r) => [T.x + Math.cos(a) * r, T.z + Math.sin(a) * r]),
+    );
+    const xs = corners.map(([x]) => x);
+    const zs = corners.map(([, z]) => z);
+    let start = -1;
+
+    // (Up the glass a step at a time, and one step past its top, where every
+    // run still open is closed.)
+    for (let y = 0; y < glassH + SHELL_STEP; y += SHELL_STEP) {
+      const top = Math.min(y + SHELL_STEP, glassH);
+      const whole = y < glassH - 1e-6 && !labGlassGone(mid, (y + top) / 2);
+
+      if (whole && start < 0) start = y;
+
+      if (!whole && start >= 0) {
+        parts.push({
+          minX: Math.min(...xs),
+          maxX: Math.max(...xs),
+          minZ: Math.min(...zs),
+          maxZ: Math.max(...zs),
+          minY: T.base + start,
+          maxY: T.base + Math.min(y, glassH),
+        });
+        start = -1;
+      }
+    }
+  }
+
+  return parts;
+}
 
 /** The observation desk (its top's extent and height). */
 export const LAB_DESK = { x0: 30.3, x1: 31.9, z0: 3.5, z1: 4.2, top: 0.78 };
@@ -559,6 +660,7 @@ export function furnishVenomLab(map: MapBuilder): void {
     top: number;
     bottom?: number;
     exact: true;
+    frame?: FramePart[];
   }> = [];
   const solid = (
     minX: number,
@@ -944,8 +1046,21 @@ export function furnishVenomLab(map: MapBuilder): void {
       p.box(32.02, MAIN_UNDER - 0.18, 2.6, 0.04, 0.16, 0.04, STEEL_DARK, 0, 0.5);
     }
 
-    // The tube stops a body (the whole drum of it, plinth to cap).
-    solid(T.x - 0.9, T.x + 0.9, T.z - 0.9, T.z + 0.9, T.top + 0.3);
+    // The tube stops a body (the whole drum of it, plinth to cap). A thrown
+    // grenade, a blast, a line of sight are stopped only by what is really
+    // there: the plinth, the cap and the glass, a shell with the breach (and
+    // the smaller hole round the side) left open. So a grenade lobbed into
+    // the breach goes in, comes off the inside of the glass behind and drops
+    // onto the plinth; nothing goes out through the whole glass at the back.
+    boxes.push({
+      minX: T.x - 0.9,
+      maxX: T.x + 0.9,
+      minZ: T.z - 0.9,
+      maxZ: T.z + 0.9,
+      top: T.top + 0.3,
+      exact: true,
+      frame: tubeFrame(),
+    });
   }
 
   // ================================================== the feed main

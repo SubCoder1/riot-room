@@ -12,6 +12,7 @@ import {
   LAB_PRINTS,
   LAB_SIGHT_GLASSES,
   LAB_TUBE,
+  labGlassGone,
   screenOf,
 } from "../world/VenomLab";
 
@@ -48,7 +49,6 @@ type V3 = [number, number, number];
 const TAU = Math.PI * 2;
 const T = LAB_TUBE;
 const B = T.breach;
-const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
 
 /** A 2D canvas, or null where there is none (tests). */
 function canvas2d(
@@ -83,30 +83,8 @@ const STENCIL = "'Bebas Neue', 'Arial Narrow', sans-serif";
 /** The glass's height (m). */
 const GLASS_H = T.top - T.base;
 
-/**
- * Where the glass is gone, at angle `a` and `y` metres up the glass: the
- * breach (from near its foot to a little over a big man's head: the tall
- * glass above it is cracked but whole), and a smaller piece punched out.
- */
-function glassGone(a: number, y: number): boolean {
-  const phi = wrap(a - B);
-  const o = Math.abs(phi);
-  const u = y / 2.4;
-  const half = 1.12 + 0.12 * Math.sin(u * 9 + 1) - 0.5 * (u - 0.5) ** 2;
-  const bottom =
-    0.12 + 0.14 * Math.abs(Math.sin(phi * 7 + 0.5)) + 0.44 * (o / 1.1) ** 2;
-  const top =
-    2.35 -
-    0.17 * Math.abs(Math.sin(phi * 5.3)) -
-    0.34 * Math.max(0, 1 - o / 1.0) +
-    0.12 * Math.sin(phi * 11);
-
-  if (o < half && y > bottom && y < top) return true;
-
-  const o2 = Math.abs(wrap(a - (B + 2.15)));
-
-  return o2 < 0.2 + 0.06 * Math.sin(y * 11) && y > 0.95 && y < 1.3;
-}
+/** Where the glass is gone (shared with the tube's collision: see VenomLab). */
+const glassGone = labGlassGone;
 
 /**
  * The glass shell: two skins (outside and in, 28 mm apart) with the holes cut
