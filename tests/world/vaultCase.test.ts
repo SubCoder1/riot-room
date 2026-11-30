@@ -4,24 +4,13 @@ import { ArenaCollision } from "../../src/world/ArenaCollision";
 import { EXTRACTION_POINT } from "../../src/world/VaultCase";
 import { ARENA_LAYOUT } from "../../src/world/UpperFloorMap";
 
-describe("The target component and the extraction point", () => {
-  const items = ARENA_LAYOUT.pickups.filter((p) => p.type === "COMPONENT");
-
-  it("is one sealed case on a table inside The Ruins (the Server room)", () => {
-    const vault = ARENA_LAYOUT.rooms.find((r) => r.id === "room-server")!;
-
-    expect(items).toHaveLength(1);
-
-    const [item] = items;
-
-    expect(item.id.startsWith("vault-")).toBe(true);
-    expect(item.x).toBeGreaterThan(vault.minX + 1);
-    expect(item.x).toBeLessThan(vault.maxX);
-    expect(item.z).toBeGreaterThan(vault.minZ);
-    expect(item.z).toBeLessThan(vault.maxZ);
-    // On the table (0.84 m above the vault's floor), once only.
-    expect(item.y).toBeCloseTo(vault.floorY + 0.84, 2);
-    expect(item.respawn).toBeGreaterThan(1e6);
+describe("The mission items and the extraction point", () => {
+  it("leaves no mission item lying in the open: the components are in containers", () => {
+    expect(
+      ARENA_LAYOUT.pickups.every((p) =>
+        ["GRENADE", "SMOKE", "MOLOTOV"].includes(p.type),
+      ),
+    ).toBe(true);
   });
 
   it("is not a throwable: no Armory pickup is a mission item any more", () => {

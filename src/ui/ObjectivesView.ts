@@ -1,13 +1,18 @@
-import type { ObjectiveLog, ObjectiveState } from "../mission/Objectives";
+import {
+  MISSION_TITLE,
+  type ObjectiveLog,
+  type ObjectiveState,
+} from "../mission/Objectives";
 
 /**
  * The objectives list, left of the screen. It draws what the mission state
  * (`ObjectiveLog`) says and touches the page only when that changes: nothing
  * runs per frame, and no animation loop.
  *
- * The list shows every objective, in mission order, together: a done one has a
- * green circle with a tick and a struck-through line, the current one an amber
- * circle and white text, one still to come a quiet grey circle and grey text. Rows are joined by a dashed line behind their circles
+ * Under the mission's heading, the list shows every objective, in mission
+ * order, together: a done (collected) one has a green circle with a tick and a
+ * struck-through line, a current (not yet collected) one an amber circle and
+ * white text, one still to come a quiet grey circle and grey text. Rows are joined by a dashed line behind their circles
  * (only between rows that are shown). Nothing leaves the list.
  */
 
@@ -30,7 +35,7 @@ export class ObjectivesView {
     this.root.setAttribute("role", "region");
     this.root.setAttribute("aria-label", "Objectives");
     title.className = "objectives__title";
-    title.textContent = "OBJECTIVES";
+    title.textContent = MISSION_TITLE;
     this.list.className = "objectives__list";
     this.root.append(title, this.list);
     parent.append(this.root);

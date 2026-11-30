@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  MISSION_TITLE,
   OBJECTIVES,
   OBJECTIVE_ID,
   ObjectiveLog,
@@ -13,43 +14,45 @@ const TWO: readonly ObjectiveDefinition[] = [
 ];
 
 describe("The mission", () => {
-  it("is four short objectives, in order, with none of the steps spelled out", () => {
+  it("is the three Venom components, then the way out, under one heading", () => {
+    expect(MISSION_TITLE).toBe("RECOVER THE VENOM COMPONENTS");
     expect(OBJECTIVES.map((o) => o.label)).toEqual([
-      "Locate The Ruins",
-      "Enter The Ruins",
-      "Retrieve the target component",
+      "WayneTech Stabilization Module",
+      "Venom Compound",
+      "Venom Delivery Assembly",
       "Reach the extraction point",
     ]);
     expect(OBJECTIVES.map((o) => o.id)).toEqual(Object.values(OBJECTIVE_ID));
-    // Only the retrieval is a pickup, and it is the component, not dynamite.
+    // Each component is its own pickup; the way out is not a pickup.
     expect(OBJECTIVES.map((o) => o.completesOnPickup)).toEqual([
-      undefined,
-      undefined,
-      "COMPONENT",
+      "WT_STABILIZER",
+      "VENOM_COMPOUND",
+      "VENOM_DELIVERY",
       undefined,
     ]);
   });
 
-  it("lists all four at once and moves on one at a time, only in order", () => {
+  it("takes the components in any order, then the extraction, each once", () => {
     const log = new ObjectiveLog(OBJECTIVES);
     const states = (): string[] => log.entries().map((e) => e.state);
 
-    expect(states()).toEqual(["current", "upcoming", "upcoming", "upcoming"]);
-
-    // Out of order does nothing.
+    // All three components are to do at once; the way out comes after.
+    expect(states()).toEqual(["current", "current", "current", "upcoming"]);
     expect(log.complete(OBJECTIVE_ID.EXTRACT)).toBe(false);
-    expect(log.complete(OBJECTIVE_ID.ENTER)).toBe(false);
+
+    // The last one first, then the first: any order.
+    log.pickupTaken("VENOM_DELIVERY");
+    expect(states()).toEqual(["current", "current", "completed", "upcoming"]);
+    log.pickupTaken("WT_STABILIZER");
+    log.pickupTaken("WT_STABILIZER");
+    expect(states()).toEqual(["completed", "current", "completed", "upcoming"]);
+
+    // Old pickups mean nothing.
     log.pickupTaken("COMPONENT");
-    expect(states()).toEqual(["current", "upcoming", "upcoming", "upcoming"]);
-
-    expect(log.complete(OBJECTIVE_ID.LOCATE)).toBe(true);
-    expect(log.complete(OBJECTIVE_ID.LOCATE)).toBe(false);
-    expect(states()).toEqual(["completed", "current", "upcoming", "upcoming"]);
-
-    // The old dynamite pickup no longer means anything.
     log.pickupTaken("DYNAMITE");
-    expect(log.complete(OBJECTIVE_ID.ENTER)).toBe(true);
-    log.pickupTaken("COMPONENT");
+    expect(log.complete(OBJECTIVE_ID.EXTRACT)).toBe(false);
+
+    log.pickupTaken("VENOM_COMPOUND");
     expect(states()).toEqual([
       "completed",
       "completed",
@@ -58,6 +61,7 @@ describe("The mission", () => {
     ]);
 
     expect(log.complete(OBJECTIVE_ID.EXTRACT)).toBe(true);
+    expect(log.complete(OBJECTIVE_ID.EXTRACT)).toBe(false);
     expect(states()).toEqual([
       "completed",
       "completed",
@@ -104,6 +108,25 @@ describe("ObjectiveLog", () => {
     expect(heard).not.toHaveBeenCalled();
   });
 
+  it("does one group in any order, and nothing after it until all of it is done", () => {
+    const log = new ObjectiveLog([
+      { id: "a", label: "A", completesOnPickup: "A", group: "g" },
+      { id: "b", label: "B", completesOnPickup: "B", group: "g" },
+      { id: "c", label: "C" },
+    ]);
+    const heard = vi.fn();
+
+    log.subscribe(heard);
+    expect(log.complete("c")).toBe(false);
+    expect(log.complete("b")).toBe(true);
+    expect(log.stateOf("a")).toBe("current");
+    expect(log.stateOf("c")).toBe("upcoming");
+    expect(log.complete("a")).toBe(true);
+    expect(log.stateOf("c")).toBe("current");
+    expect(log.complete("c")).toBe(true);
+    expect(heard).toHaveBeenCalledTimes(3);
+  });
+
   it("completes only on the pickup it waits for", () => {
     const log = new ObjectiveLog(TWO);
 
@@ -138,28 +161,6 @@ describe("ObjectiveLog", () => {
     log.reset();
     expect(heard).toHaveBeenLastCalledWith({ kind: "reset" });
     expect(log.stateOf("a")).toBe("current");
-  });
-
-  it("walks the whole mission in order, each step once", () => {
-    const log = new ObjectiveLog(OBJECTIVES);
-
-    expect(log.complete(OBJECTIVE_ID.ENTER)).toBe(false);
-
-    for (const id of [OBJECTIVE_ID.LOCATE, OBJECTIVE_ID.ENTER]) {
-      expect(log.complete(id)).toBe(true);
-      expect(log.complete(id)).toBe(false);
-    }
-
-    log.pickupTaken("COMPONENT");
-    expect(log.complete(OBJECTIVE_ID.EXTRACT)).toBe(true);
-    expect(log.complete(OBJECTIVE_ID.EXTRACT)).toBe(false);
-
-    expect(log.entries().map((e) => e.state)).toEqual([
-      "completed",
-      "completed",
-      "completed",
-      "completed",
-    ]);
   });
 
   it("stops telling a listener that has unsubscribed", () => {

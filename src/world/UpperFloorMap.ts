@@ -32,6 +32,7 @@ import { furnishVenomFacility } from "./VenomFacility";
 import { furnishVenomLab } from "./VenomLab";
 import { furnishVenomWorkArea, WORK_AREA_BOXES } from "./VenomWorkArea";
 import { meshExtent } from "./PileMeshes";
+import { CONTAINER_SLOTS, slotBox } from "./ContainerSlots";
 import { furnishVenomStore } from "./VenomStore";
 import { furnishWayneTechStock } from "./WayneTechStock";
 import { furnishDebris } from "./Debris";
@@ -706,18 +707,18 @@ function createUpperFloor(): ArenaLayout {
       y: CHAMBER_FLOOR,
     })),
   );
-  // Loose rubble never lies under the work area's rack, table and tube
-  // stand (the chamber's scatter is random: whatever falls on a place is
-  // swept off it). Pieces sunk wholly into the floor, which nobody can see,
-  // are dropped too.
+  // Loose rubble never lies where a mission container can stand, or under
+  // the work area's rack, table and tube stand (the chamber's scatter is
+  // random: whatever falls on a place is swept off it). Pieces sunk wholly
+  // into the floor, which nobody can see, are dropped too.
   {
     const rubble = map
       .build()
       .piles.find((p) => p.id === "fittings-ruins-chamber-debris");
-    const places = WORK_AREA_BOXES.map((b) => ({
-      ...b,
-      top: b.top + CHAMBER_FLOOR,
-    }));
+    const places = [
+      ...[...CONTAINER_SLOTS.ruins, ...CONTAINER_SLOTS.storage].map(slotBox),
+      ...WORK_AREA_BOXES.map((b) => ({ ...b, top: b.top + CHAMBER_FLOOR })),
+    ];
 
     if (rubble) {
       const kept = rubble.elements.filter((e) => {

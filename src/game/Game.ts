@@ -74,7 +74,7 @@ import {
   ROOF_HIGH,
   UPPER_FLOOR_Y,
 } from "../world/ArenaLayout";
-import { ARENA_LAYOUT, VAULT_BREACH } from "../world/UpperFloorMap";
+import { ARENA_LAYOUT } from "../world/UpperFloorMap";
 import { EXTRACTION_POINT } from "../world/VaultCase";
 import {
   inTunnel,
@@ -117,7 +117,19 @@ import { HitFeedback } from "../ui/HitFeedback";
 import { EquippedHud } from "../ui/EquippedHud";
 import { ObjectivesView } from "../ui/ObjectivesView";
 import { OBJECTIVE_ID, ObjectiveLog, OBJECTIVES } from "../mission/Objectives";
-import { createComponentCase } from "../world/VaultCase";
+import {
+  ContainerState,
+  newMatchSeed,
+  planMatch,
+  type PlacedContainer,
+} from "../mission/MatchContainers";
+import {
+  componentForPickup,
+  isMissionPickup,
+  VENOM_COMPONENTS,
+} from "../mission/VenomComponents";
+import { ALL_CONTAINER_SLOTS, slotBox } from "../world/ContainerSlots";
+import { MissionContainersView } from "../world/MissionContainersView";
 import { Minimap } from "../ui/Minimap";
 import { PlayerHealthBar } from "../ui/PlayerHealthBar";
 import { PlayerUtilities } from "../inventory/PlayerUtilities";
@@ -144,6 +156,14 @@ const THROWABLE_TYPE: Record<HeldKind, UtilityType> = {
 
 /** A pickup is taken only when the view's middle is this close to it (cosine of about 25 degrees). */
 const PICKUP_LOOK_DOT = 0.9;
+/** Seconds a container takes to search. */
+const SEARCH_TIME = 1.2;
+/** How far (m) from a container's side the player can search it. */
+const SEARCH_REACH = 1.1;
+/** How squarely a container must be looked at to be searched (~37 degrees). */
+const SEARCH_LOOK_DOT = 0.8;
+/** Moving further than this (m) from where a search began breaks it off. */
+const SEARCH_MOVE_LIMIT = 0.25;
 
 /** While hauling the chain: the most the view may turn from it, and tip up or down (rad). */
 const CHAIN_LOOK_YAW = CLIMB.LOOK_RANGE;
@@ -396,6 +416,29 @@ export class Game {
   /** A short message after using a generator panel, and when it goes away (ms). */
   private fuelNotice = "";
   private fuelNoticeUntil = 0;
+
+  // ---- The Venom mission's containers (see MatchContainers).
+  /** This match's containers and what has been opened and taken (the authority). */
+  private containerState = new ContainerState(planMatch(0));
+  private stopContainerSync: () => void = () => undefined;
+  private readonly containerView = new MissionContainersView();
+  /** A collision box for every place a solid container stands (off while unused). */
+  private readonly containerSolids = new Map<string, BoxSolid>();
+  /** The search under way: the container, its time, where it began, the health then. */
+  private search: {
+    id: string;
+    time: number;
+    x: number;
+    z: number;
+    health: number;
+  } | null = null;
+  /** A short message after a search (empty, found, broken off), and when it goes (ms). */
+  private missionNotice = "";
+  private missionNoticeUntil = 0;
+  /** The bar under the prompt that fills while a container is searched. */
+  private searchBar: HTMLDivElement | null = null;
+  /** The container round each component lying in the open (by pickup id): its reach is from the container's side. */
+  private readonly missionReach = new Map<string, ReturnType<typeof slotBox>>();
   private readonly throwOrigin = new THREE.Vector3();
   /**
    * The glow of a lit Molotov in hand: one warm light that follows the flame.
@@ -748,6 +791,29 @@ export class Game {
     // Arms and fists stop at cover and walls instead of sinking into them.
     this.character.armProbe = (from, to) => this.armClearFraction(from, to);
 
+    // Every place a solid container can stand gets its collision box now,
+    // switched off; each match switches on the ones it uses.
+    for (const slot of ALL_CONTAINER_SLOTS) {
+      if (!slot.solid) continue;
+
+      const b = slotBox(slot);
+      const solid: BoxSolid = {
+        kind: "box",
+        id: `container-${slot.id}`,
+        role: "prop",
+        minX: b.minX,
+        maxX: b.maxX,
+        minZ: b.minZ,
+        maxZ: b.maxZ,
+        bottom: b.bottom,
+        height: b.top,
+      };
+
+      this.collision.addMovable(solid);
+      this.collision.setSolidActive(solid, false);
+      this.containerSolids.set(slot.id, solid);
+    }
+
     this.startRound();
     this.combat.events.subscribe(logCombatEvent);
 
@@ -765,6 +831,7 @@ export class Game {
     this.arena.group.add(this.armoryView.group);
     this.arena.group.add(this.tubeGlow.group);
     this.arena.group.add(this.chamberGlow.group);
+    this.arena.group.add(this.containerView.group);
     this.arena.group.add(this.venomVessels.group);
     this.arena.group.add(this.venomBreach.group);
     // (The facility's signs are set out on the chamber's own floor, sunk in
@@ -1318,7 +1385,9 @@ export class Game {
       } else if (this.liftVentGrilleIfNear()) {
         // Lifted the Armory vent's grille from the roof.
       } else if (this.takePickupIfNear()) {
-        // Took a grenade off a workbench.
+        // Took a grenade off a workbench (or a component from its container).
+      } else if (this.startSearchIfNear()) {
+        // Began searching a mission container.
       } else if (this.useCutoffIfNear()) {
         // Threw the Power Room's cutoff lever.
       } else if (this.usePanelIfNear()) {
@@ -1377,15 +1446,17 @@ export class Game {
                   ? "PRESS {E} TO LIFT GRILLE"
                   : this.pickupPrompt()
                     ? this.pickupPrompt()
-                    : this.cutoffPrompt()
-                      ? this.cutoffPrompt()
-                      : this.powerPrompt()
-                        ? this.powerPrompt()
-                        : this.noticePrompt()
-                          ? this.noticePrompt()
-                          : this.player.ladderInReach()
-                            ? "PRESS {E} TO CLIMB"
-                            : "";
+                    : this.searchPrompt()
+                      ? this.searchPrompt()
+                      : this.cutoffPrompt()
+                        ? this.cutoffPrompt()
+                        : this.powerPrompt()
+                          ? this.powerPrompt()
+                          : this.noticePrompt()
+                            ? this.noticePrompt()
+                            : this.player.ladderInReach()
+                              ? "PRESS {E} TO CLIMB"
+                              : "";
 
     // A key in braces, {E}, is drawn in the key colour.
     if (this.climbPrompt.dataset.text !== text) {
@@ -1963,33 +2034,20 @@ export class Game {
   }
 
   /**
-   * The mission's steps from where the player is (the log only lets them
-   * complete in order, each once): near the collapsed entrance, through it,
-   * and, carrying the component, at the extraction point.
+   * The mission from where the player is: a search under way goes on (or is
+   * broken off), the lids move, and, with every component taken, the
+   * extraction point shows and is reached (the log completes each step once).
    */
   private updateMission(dt: number): void {
-    void dt;
+    this.updateSearch(dt);
+    this.containerView.update(dt);
 
-    const site = VAULT_BREACH.site;
-
-    if (!site || this.player.isInVent) {
+    if (this.player.isInVent) {
       return;
     }
 
     const p = this.player.position;
     const feetY = p.y - this.player.eyeHeight;
-    const onFloor = Math.abs(feetY - (site.y - 1.0)) < 1.5;
-    const near = Math.hypot(p.x - site.x, p.z - site.z) < 7;
-    const inside = p.x > site.x + 2.0 && Math.abs(p.z - site.z) < 4.5;
-
-    if (onFloor && (near || inside)) {
-      this.objectives.complete(OBJECTIVE_ID.LOCATE);
-    }
-
-    if (onFloor && inside) {
-      this.objectives.complete(OBJECTIVE_ID.ENTER);
-    }
-
     const extract = this.objectives.stateOf(OBJECTIVE_ID.EXTRACT) === "current";
 
     this.extractionMarker.visible = extract;
@@ -2002,6 +2060,260 @@ export class Game {
     ) {
       this.objectives.complete(OBJECTIVE_ID.EXTRACT);
     }
+  }
+
+  // ------------------------------------------------ the mission containers
+
+  /**
+   * A new match's containers: a new seed, so new places and a new holder at
+   * each site, fixed for the whole match. (A networked game's host does this
+   * and sends every player the seed.)
+   */
+  private startMatchContainers(seed = newMatchSeed()): void {
+    this.stopContainerSync();
+    this.containerState = new ContainerState(planMatch(seed));
+    this.stopContainerSync = this.containerState.subscribe(() =>
+      this.showContainerState(),
+    );
+
+    const used = new Set(this.containerState.containers.map((c) => c.id));
+
+    for (const [id, solid] of this.containerSolids) {
+      this.collision.setSolidActive(solid, used.has(id));
+    }
+
+    this.containerView.layout(this.containerState.plan);
+    this.cancelSearch(null);
+    this.missionNoticeUntil = 0;
+  }
+
+  /**
+   * Draws the containers as the state says (whoever opened them): the open
+   * ones open, a found component lying in its container until it is taken.
+   * Safe to run again; a networked game runs it after applying a snapshot.
+   */
+  private showContainerState(): void {
+    for (const c of this.containerState.containers) {
+      if (this.containerState.isOpen(c.id)) {
+        this.containerView.open(c.id);
+      }
+    }
+
+    for (const component of VENOM_COMPONENTS) {
+      this.containerView.placeItem(
+        component.id,
+        this.containerState.whereRevealed(component.id) ?? null,
+      );
+    }
+  }
+
+  /** The shut container in reach and looked at (the one nearest the middle of the view), if any. */
+  private containerInReach(): PlacedContainer | null {
+    if (
+      this.search ||
+      this.player.isClimbing ||
+      this.player.isInVent ||
+      this.playerCombatant.isDead()
+    ) {
+      return null;
+    }
+
+    const feetY = this.player.position.y - this.player.eyeHeight;
+    const eye = this.renderer.camera.position;
+    const forward = this.renderer.camera.getWorldDirection(this.pickupAim);
+    let best: PlacedContainer | null = null;
+    let bestAim = SEARCH_LOOK_DOT;
+
+    for (const c of this.containerState.containers) {
+      if (this.containerState.isOpen(c.id)) continue;
+
+      const b = slotBox(c.slot);
+      const px = this.player.position.x;
+      const pz = this.player.position.z;
+      const away = Math.hypot(
+        Math.max(b.minX - px, 0, px - b.maxX),
+        Math.max(b.minZ - pz, 0, pz - b.maxZ),
+      );
+      const rise = b.top - feetY;
+
+      if (away > SEARCH_REACH || rise < -0.3 || rise > 1.9) continue;
+
+      this.pickupToward
+        .set(c.slot.x - eye.x, (b.bottom + b.top) / 2 - eye.y, c.slot.z - eye.z)
+        .normalize();
+
+      const aim = forward.dot(this.pickupToward);
+
+      if (aim > bestAim) {
+        bestAim = aim;
+        best = c;
+      }
+    }
+
+    return best;
+  }
+
+  /** The prompt at a container, the search under way, or the message after one ("" if none). */
+  private searchPrompt(): string {
+    if (this.search) {
+      return "SEARCHING CONTAINER";
+    }
+
+    if (performance.now() < this.missionNoticeUntil) {
+      return this.missionNotice;
+    }
+
+    return this.containerInReach() ? "PRESS {E} TO SEARCH CONTAINER" : "";
+  }
+
+  /** E at a shut container: the search begins (it takes SEARCH_TIME). */
+  private startSearchIfNear(): boolean {
+    const c = this.containerInReach();
+
+    if (!c) {
+      return false;
+    }
+
+    this.search = {
+      id: c.id,
+      time: 0,
+      x: this.player.position.x,
+      z: this.player.position.z,
+      health: this.playerCombatant.health.current,
+    };
+    this.missionNoticeUntil = 0;
+
+    return true;
+  }
+
+  /**
+   * A search goes on; moving away, being hurt, leaving the ground or dying
+   * breaks it off. At its end the container opens and shows what it held.
+   */
+  private updateSearch(dt: number): void {
+    const s = this.search;
+
+    if (!s) {
+      this.setSearchBar(null);
+
+      return;
+    }
+
+    const moved =
+      Math.hypot(this.player.position.x - s.x, this.player.position.z - s.z) >
+      SEARCH_MOVE_LIMIT;
+    const hurt = this.playerCombatant.health.current < s.health;
+
+    if (
+      moved ||
+      hurt ||
+      !this.player.isGrounded ||
+      this.player.isClimbing ||
+      this.player.isInVent ||
+      this.playerCombatant.isDead()
+    ) {
+      this.cancelSearch("SEARCH INTERRUPTED");
+
+      return;
+    }
+
+    s.time += dt;
+    this.containerView.setSearch(s.id, s.time / SEARCH_TIME);
+    this.setSearchBar(s.time / SEARCH_TIME);
+
+    if (s.time < SEARCH_TIME) {
+      return;
+    }
+
+    this.search = null;
+    this.setSearchBar(null);
+
+    // (A networked game sends this request and applies the answer.)
+    const result = this.containerState.search(s.id, "player");
+
+    this.showContainerState();
+
+    if (result.kind === "found") {
+      const component = VENOM_COMPONENTS.find(
+        (c) => c.id === result.componentId,
+      );
+
+      this.showMissionNotice(
+        `${(component?.label ?? "Component").toUpperCase()} FOUND`,
+      );
+    } else if (result.kind === "empty") {
+      this.showMissionNotice("EMPTY  ·  NOTHING USEFUL INSIDE");
+    }
+  }
+
+  /** Breaks off a search under way (with a message, or quietly: null). */
+  private cancelSearch(message: string | null): void {
+    if (this.search) {
+      this.containerView.setSearch(this.search.id, null);
+      this.search = null;
+
+      if (message) {
+        this.showMissionNotice(message);
+      }
+    }
+
+    this.setSearchBar(null);
+  }
+
+  private showMissionNotice(text: string): void {
+    this.missionNotice = text;
+    this.missionNoticeUntil = performance.now() + 1600;
+  }
+
+  /** The search bar under the prompt: how full (0 to 1), or hidden (null). */
+  private setSearchBar(progress: number | null): void {
+    if (progress === null && !this.searchBar) {
+      return;
+    }
+
+    if (!this.searchBar) {
+      this.searchBar = document.createElement("div");
+      this.searchBar.className = "search-progress";
+      this.searchBar.append(document.createElement("span"));
+      document.body.append(this.searchBar);
+    }
+
+    this.searchBar.style.visibility = progress === null ? "hidden" : "visible";
+    (this.searchBar.firstElementChild as HTMLElement).style.transform =
+      `scaleX(${Math.min(Math.max(progress ?? 0, 0), 1)})`;
+  }
+
+  /** The components lying in open containers, as pickups (taken with E). */
+  private missionPickups(): (typeof ARENA_LAYOUT.pickups)[number][] {
+    const out: (typeof ARENA_LAYOUT.pickups)[number][] = [];
+
+    this.missionReach.clear();
+
+    for (const component of VENOM_COMPONENTS) {
+      const at = this.containerState.whereRevealed(component.id);
+      const where = at ? this.containerView.itemPosition(at) : null;
+      const slot = this.containerState.containers.find(
+        (c) => c.id === at,
+      )?.slot;
+
+      if (!where || !slot) continue;
+
+      this.missionReach.set(`mission-${component.id}`, slotBox(slot));
+      out.push({
+        id: `mission-${component.id}`,
+        type: component.pickupType,
+        x: where.x,
+        // (Taken where it is looked into: at least as high as just under
+        // the container's rim, so one lying low in a deep crate is still
+        // aimed at and in reach.)
+        y: Math.max(where.y, slotBox(slot).top - 0.1),
+        z: where.z,
+        amount: 1,
+        respawn: 1e9,
+      });
+    }
+
+    return out;
   }
 
   /**
@@ -2135,10 +2447,7 @@ export class Game {
       let mesh: THREE.Object3D;
       let lift: number;
 
-      if (pickup.type === "COMPONENT") {
-        mesh = createComponentCase();
-        lift = 0;
-      } else if (pickup.type === "SMOKE") {
+      if (pickup.type === "SMOKE") {
         mesh = createSmokeCanister(parts);
         mesh.scale.setScalar(PICKUP_SCALE);
         lift = 0.085 * PICKUP_SCALE;
@@ -2160,13 +2469,8 @@ export class Game {
       }
 
       mesh.position.set(pickup.x, pickup.y + lift, pickup.z);
-      // (The case lies square to the table's edge; the rest are turned by
-      // where they are, so no two lie the same way.)
-      mesh.rotation.set(
-        0,
-        pickup.type === "COMPONENT" ? 0.12 : pickup.x * 3.1,
-        0,
-      );
+      // (Turned by where they are, so no two lie the same way.)
+      mesh.rotation.set(0, pickup.x * 3.1, 0);
       mesh.name = pickup.id;
       this.arena.group.add(mesh);
       this.pickupState.set(pickup.id, { mesh, readyAt: 0 });
@@ -2196,7 +2500,7 @@ export class Game {
     let best: (typeof ARENA_LAYOUT.pickups)[number] | null = null;
     let bestDistance = 1.5;
 
-    for (const pickup of ARENA_LAYOUT.pickups) {
+    for (const pickup of [...ARENA_LAYOUT.pickups, ...this.missionPickups()]) {
       if ((this.pickupState.get(pickup.id)?.readyAt ?? 0) > 0) {
         continue;
       }
@@ -2212,12 +2516,22 @@ export class Game {
       }
 
       const rise = pickup.y - feetY;
-      const distance = Math.hypot(
-        this.player.position.x - pickup.x,
-        this.player.position.z - pickup.z,
-      );
+      const px = this.player.position.x;
+      const pz = this.player.position.z;
+      // (A component is reached from anywhere its container can be searched
+      // from: the distance is to the container's side, not its middle.)
+      const around = this.missionReach.get(pickup.id);
+      const distance = around
+        ? Math.hypot(
+            Math.max(around.minX - px, 0, px - around.maxX),
+            Math.max(around.minZ - pz, 0, pz - around.maxZ),
+          )
+        : Math.hypot(px - pickup.x, pz - pickup.z);
+      // (A component in an open container may be reached into from a little
+      // above it: from a rubble mound beside a chest on the floor.)
+      const lowest = isMissionPickup(pickup.type) ? -0.45 : 0.1;
 
-      if (rise > 0.1 && rise < 1.8 && distance < bestDistance) {
+      if (rise > lowest && rise < 1.8 && distance < bestDistance) {
         best = pickup;
         bestDistance = distance;
       }
@@ -2236,9 +2550,11 @@ export class Game {
       return "";
     }
 
-    // The target component is a mission item: one is all there is.
-    if (pickup.type === "COMPONENT") {
-      return "PRESS {E} TO TAKE THE TARGET COMPONENT";
+    // A Venom component is a mission item: one of each is all there is.
+    if (isMissionPickup(pickup.type)) {
+      const { label } = componentForPickup(pickup.type);
+
+      return `PRESS {E} TO TAKE THE ${label.toUpperCase()}`;
     }
 
     const have = this.utilities.quantityOf(pickup.type) ?? 0;
@@ -2263,8 +2579,18 @@ export class Game {
       return false;
     }
 
-    if (pickup.type === "COMPONENT") {
+    if (isMissionPickup(pickup.type)) {
+      const component = componentForPickup(pickup.type);
+
       // Carried by the mission state alone (no slot, nothing to throw).
+      // (A networked game sends this request and applies the answer: only
+      // the first player to ask gets it.)
+      if (this.containerState.take(component.id, "player")) {
+        this.objectives.pickupTaken(pickup.type);
+        this.showMissionNotice(`${component.label.toUpperCase()} RECOVERED`);
+      }
+
+      return true;
     } else {
       const have = this.utilities.quantityOf(pickup.type) ?? 0;
 
@@ -3608,11 +3934,14 @@ export class Game {
     );
 
     for (const [id, state] of this.pickupState) {
-      if (id.startsWith("armory-") || id.startsWith("vault-")) {
+      if (id.startsWith("armory-")) {
         state.readyAt = 0;
         state.mesh.visible = true;
       }
     }
+
+    // New places for the mission's containers, and new holders.
+    this.startMatchContainers();
 
     this.chainHeld = false;
     this.syncArmory();
@@ -4101,9 +4430,12 @@ export class Game {
     this.hudCluster.remove();
     this.tubeGlow.dispose();
     this.chamberGlow.dispose();
+    this.stopContainerSync();
+    this.containerView.dispose();
     this.venomVessels.dispose();
     this.venomBreach.dispose();
     this.facilityMarkings.dispose();
+    this.searchBar?.remove();
     this.hangingTubes.dispose();
     this.junkBulbs.dispose();
     this.fuelSpillView.dispose();

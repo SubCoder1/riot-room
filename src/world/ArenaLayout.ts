@@ -698,15 +698,21 @@ export interface PosterDefinition {
   here: "nw";
 }
 
+/** The Venom components' pickups (mission items, never utilities). */
+export type MissionPickupType =
+  | "WT_STABILIZER"
+  | "VENOM_COMPOUND"
+  | "VENOM_DELIVERY";
+
 /** An item lying on a surface that a player can take (it comes back later). */
 export interface PickupDefinition {
   id: string;
   /**
-   * Which of the player's utilities it adds to. COMPONENT is not a utility
-   * (it is not in the inventory or the weapon wheel): taking it is a mission
-   * event only.
+   * Which of the player's utilities it adds to. A Venom component is not a
+   * utility (it is not in the inventory or the weapon wheel): taking it is a
+   * mission event only (see mission/VenomComponents).
    */
-  type: "GRENADE" | "SMOKE" | "MOLOTOV" | "COMPONENT";
+  type: "GRENADE" | "SMOKE" | "MOLOTOV" | MissionPickupType;
   x: number;
   y: number;
   z: number;

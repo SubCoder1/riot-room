@@ -1,12 +1,16 @@
+import { VENOM_COMPONENTS } from "./VenomComponents";
+
 /**
  * The mission objectives: what the player is meant to do, and which of it is
  * done. The game owns this state and changes it from real gameplay events (a
  * pickup taken); the HUD only listens, so the two can never disagree.
  *
- * Objectives are listed in order. The first one not done is the current one,
- * those after it are upcoming, and a completed one is reported once, as it is
- * completed (it stays on the list, done). An objective can only be completed
- * when every one before it is, so the mission cannot be skipped ahead.
+ * Objectives are listed in order. Those not done yet that can be worked on now
+ * are current (the first one not done, and every other one of its group: a
+ * group is done in any order), those after them are upcoming, and a completed
+ * one is reported once, as it is completed (it stays on the list, done). An
+ * objective can only be completed while it is current, so the mission cannot
+ * be skipped ahead.
  */
 
 export type ObjectiveState = "upcoming" | "current" | "completed";
@@ -16,6 +20,11 @@ export interface ObjectiveDefinition {
   readonly label: string;
   /** Completed when a pickup of this type is taken (see `pickupTaken`). */
   readonly completesOnPickup?: string;
+  /**
+   * Objectives side by side in the list with the same group are done in any
+   * order: all of them are current together.
+   */
+  readonly group?: string;
 }
 
 export type ObjectiveChange =
@@ -24,31 +33,34 @@ export type ObjectiveChange =
 
 export type ObjectiveListener = (change: ObjectiveChange) => void;
 
+/** The heading over the objectives list. */
+export const MISSION_TITLE = "RECOVER THE VENOM COMPONENTS";
+
 /** The ids of the mission's objectives, in order. */
 export const OBJECTIVE_ID = {
-  /** Find the collapsed entrance of The Ruins. */
-  LOCATE: "locate-vault",
-  /** Go in through the opening. */
-  ENTER: "enter-vault",
-  /** Take the target component from inside. */
-  RETRIEVE: "retrieve-component",
-  /** Carry it to the extraction point. */
+  /** Take the WayneTech Stabilization Module (the Ruins' storage bay). */
+  STABILIZER: "recover-stabilization-module",
+  /** Take the sealed Venom Compound canister (the Ruins chamber). */
+  COMPOUND: "recover-venom-compound",
+  /** Take the Venom Delivery Assembly (the shipment on the south roof). */
+  DELIVERY: "recover-delivery-assembly",
+  /** Carry them to the extraction point. */
   EXTRACT: "reach-extraction",
 } as const;
 
+const RECOVER = "recover";
+
 /**
- * The mission as the player sees it: four short lines, all shown together.
- * How to do each is found in the world, by the prompts at the place, not
- * listed here.
+ * The mission as the player sees it: the three components, taken in any
+ * order, then the way out. Where each is, is found in the world.
  */
 export const OBJECTIVES: readonly ObjectiveDefinition[] = [
-  { id: OBJECTIVE_ID.LOCATE, label: "Locate The Ruins" },
-  { id: OBJECTIVE_ID.ENTER, label: "Enter The Ruins" },
-  {
-    id: OBJECTIVE_ID.RETRIEVE,
-    label: "Retrieve the target component",
-    completesOnPickup: "COMPONENT",
-  },
+  ...VENOM_COMPONENTS.map((c) => ({
+    id: c.objectiveId,
+    label: c.label,
+    completesOnPickup: c.pickupType,
+    group: RECOVER,
+  })),
   { id: OBJECTIVE_ID.EXTRACT, label: "Reach the extraction point" },
 ];
 
@@ -62,18 +74,35 @@ export class ObjectiveLog {
     this.definitions = definitions;
   }
 
-  /** The state of one objective: done, the first not done, or one after it. */
+  /** The objectives that can be worked on now (the first not done, and its group). */
+  private currentIds(): Set<string> {
+    const first = this.definitions.find((d) => !this.done.has(d.id));
+
+    if (!first) {
+      return new Set();
+    }
+
+    if (first.group === undefined) {
+      return new Set([first.id]);
+    }
+
+    return new Set(
+      this.definitions
+        .filter((d) => d.group === first.group && !this.done.has(d.id))
+        .map((d) => d.id),
+    );
+  }
+
+  /** The state of one objective: done, one of those to do now, or one after them. */
   public stateOf(id: string): ObjectiveState {
     if (this.done.has(id)) {
       return "completed";
     }
 
-    const current = this.definitions.find((d) => !this.done.has(d.id));
-
-    return current?.id === id ? "current" : "upcoming";
+    return this.currentIds().has(id) ? "current" : "upcoming";
   }
 
-  /** The objectives to show: the done ones and the current one (never a future one). */
+  /** The objectives to show: the done ones and the current ones (never a future one). */
   public visible(): ReadonlyArray<{
     definition: ObjectiveDefinition;
     state: ObjectiveState;
@@ -102,7 +131,7 @@ export class ObjectiveLog {
 
   /**
    * Completes an objective. True only the one time it changes (never twice),
-   * and only the current one: it is the one that is being worked on.
+   * and only a current one: it is one that is being worked on.
    */
   public complete(id: string): boolean {
     if (this.done.has(id) || !this.definitions.some((d) => d.id === id)) {
