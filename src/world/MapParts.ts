@@ -1705,14 +1705,20 @@ export class MapBuilder {
    * cut across each of its wide sides into small blocks that follow it, so
    * the open air beside it stays open. Pieces shorter than
    * `minLength` or thinner across than `minThick` (wire, a pencil, a sheet of
-   * paper) and soft cables are left out. `baseY` is the fitting's floor.
-   * Returns how many blocks were added.
+   * paper) and soft cables are left out. `baseY` is the fitting's floor. A
+   * block wholly inside one of `within` (the fitting's own solid collision
+   * boxes, which stop a shot already) is left out. Returns how many blocks
+   * were added.
    */
   public addShotBlocksAlong(
     id: string,
     baseY: number,
     elements: readonly PileElement[],
-    { minLength = 0.35, minThick = 0.05 } = {},
+    {
+      minLength = 0.35,
+      minThick = 0.05,
+      within = [] as readonly BoxSolid[],
+    } = {},
   ): number {
     const solids = (this.layout.shotSolids ??= []);
     const before = solids.length;
@@ -1740,10 +1746,18 @@ export class MapBuilder {
       // piece square to the axes (or near enough that one box hardly grows)
       // stays one box.
       let cell = Math.min(Math.max(sorted[0] * 1.5, 0.12), sorted[2] / 2);
+      // (A side that still runs straight along a world axis, a panel's width
+      // when it only leans over, is not cut: its cells' boxes would be the
+      // same as one.)
+      const square = [0, 1, 2].map(
+        (c) => Math.max(...[0, 1, 2].map((r) => Math.abs(m[r][c]))) > 0.9995,
+      );
       const counts = (): number[] =>
         overshoot < 1.25
           ? [1, 1, 1]
-          : sizes.map((s) => Math.max(1, Math.round(s / cell)));
+          : sizes.map((s, c) =>
+              square[c] ? 1 : Math.max(1, Math.round(s / cell)),
+            );
 
       // (A cap on blocks per piece: coarser cells for the very largest.)
       while (counts().reduce((a, b) => a * b, 1) > 160) {
@@ -1770,6 +1784,22 @@ export class MapBuilder {
             const x = e.x + m[0][0] * u + m[0][1] * v + m[0][2] * w;
             const y = baseY + e.y + m[1][0] * u + m[1][1] * v + m[1][2] * w;
             const z = e.z + m[2][0] * u + m[2][1] * v + m[2][2] * w;
+
+            if (
+              within.some(
+                (s) =>
+                  x - hx >= s.minX &&
+                  x + hx <= s.maxX &&
+                  z - hz >= s.minZ &&
+                  z + hz <= s.maxZ &&
+                  y - hy >= (s.bottom ?? 0) &&
+                  // (A line grazing a solid's top is let through: a piece in
+                  // that band keeps its block.)
+                  y + hy <= s.height - 0.03,
+              )
+            ) {
+              continue;
+            }
 
             solids.push({
               kind: "box",

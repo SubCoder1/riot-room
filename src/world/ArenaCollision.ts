@@ -76,6 +76,12 @@ const CELL_SIZE = 4;
 const CELL_REACH = 1;
 const CELL_OFFSET = 64;
 const CELL_STRIDE = 256;
+/**
+ * The shot-stopping props' own cells, finer than the solids' (every drawn
+ * piece of a room's furnishings has its blocks, thousands to a room): a line's
+ * sample looks only at the few beside it.
+ */
+const SHOT_CELL_SIZE = 1;
 /** A cell with no shot-stopping props in it. */
 const NO_PROPS: readonly BoxSolid[] = [];
 
@@ -172,13 +178,13 @@ export class ArenaCollision {
 
     for (const prop of this.shotSolids) {
       for (
-        let j = this.cellIndex(prop.minZ);
-        j <= this.cellIndex(prop.maxZ);
+        let j = this.shotCellIndex(prop.minZ);
+        j <= this.shotCellIndex(prop.maxZ);
         j++
       ) {
         for (
-          let i = this.cellIndex(prop.minX);
-          i <= this.cellIndex(prop.maxX);
+          let i = this.shotCellIndex(prop.minX);
+          i <= this.shotCellIndex(prop.maxX);
           i++
         ) {
           const key = j * CELL_STRIDE + i;
@@ -290,6 +296,10 @@ export class ArenaCollision {
 
   private cellIndex(v: number): number {
     return Math.floor(v / CELL_SIZE) + CELL_OFFSET;
+  }
+
+  private shotCellIndex(v: number): number {
+    return Math.floor(v / SHOT_CELL_SIZE) + CELL_OFFSET;
   }
 
   /**
@@ -1160,7 +1170,9 @@ export class ArenaCollision {
       const z = az + (bz - az) * t;
 
       const props =
-        this.shotCells.get(this.cellIndex(z) * CELL_STRIDE + this.cellIndex(x)) ??
+        this.shotCells.get(
+          this.shotCellIndex(z) * CELL_STRIDE + this.shotCellIndex(x),
+        ) ??
         NO_PROPS;
 
       for (const prop of props) {
