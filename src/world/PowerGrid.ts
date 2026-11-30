@@ -853,6 +853,8 @@ interface GeneratorParts {
   panel: { x: number; z: number };
   /** The red indicator lamp's place (world). */
   indicator: { x: number; y: number; z: number };
+  /** The control panel plate's width (it is centred on the indicator). */
+  panelWidth: number;
   /** The top of the muffler outlet (world): the smoke comes out here. */
   exhaust: { x: number; y: number; z: number };
 }
@@ -1087,6 +1089,7 @@ function buildGenerator(map: MapBuilder, g: GeneratorSpec): GeneratorParts {
       y: g.baseY + 0.32,
       z: wz(panelA, front + 0.012),
     },
+    panelWidth: (L - split) * 0.7,
     exhaust: {
       x: wx(split * 0.55 + 0.22, 0.16),
       y: g.baseY + 0.92,
@@ -1122,6 +1125,7 @@ export function furnishPowerGrid(map: MapBuilder, floorY: number): void {
     circuit: "interior",
     panel: main.panel,
     indicator: main.indicator,
+    panelWidth: main.panelWidth,
     exhaust: main.exhaust,
     body: "fittings-generator",
   });
@@ -1287,6 +1291,7 @@ export function furnishPowerGrid(map: MapBuilder, floorY: number): void {
     circuit: "exterior",
     panel: roofGen.panel,
     indicator: roofGen.indicator,
+    panelWidth: roofGen.panelWidth,
     exhaust: roofGen.exhaust,
     body: "fittings-generator-roof",
   });

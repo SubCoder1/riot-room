@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import {
   createBottle,
   createBottleParts,
@@ -53,7 +54,7 @@ import {
 import { slabBulb } from "../world/CeilingSlabMesh";
 import { canShutDown } from "../world/PowerCircuits";
 import { SlabDebris } from "../vfx/SlabDebris";
-import { GeneratorView } from "../vfx/GeneratorView";
+import { GeneratorView, generatorMarkId } from "../vfx/GeneratorView";
 import { GeneratorSmoke } from "../vfx/GeneratorSmoke";
 import { VenomBreach } from "../vfx/VenomBreach";
 import { VenomVessels } from "../vfx/VenomVessels";
@@ -112,7 +113,7 @@ import {
 import { createCapsule, segmentCapsuleEntry } from "../combat/Shapes";
 import { TrainingDummy } from "../combat/TrainingDummy";
 import { ElectricHazard } from "../combat/ElectricHazard";
-import { ElectricPuddleView } from "../vfx/ElectricPuddleView";
+import { CUTOFF_MARK_ID, ElectricPuddleView } from "../vfx/ElectricPuddleView";
 import { HitFeedback } from "../ui/HitFeedback";
 import { EquippedHud } from "../ui/EquippedHud";
 import { ObjectivesView } from "../ui/ObjectivesView";
@@ -129,7 +130,11 @@ import {
   VENOM_COMPONENTS,
 } from "../mission/VenomComponents";
 import { ALL_CONTAINER_SLOTS, slotBox } from "../world/ContainerSlots";
-import { MissionContainersView } from "../world/MissionContainersView";
+import {
+  MissionContainersView,
+  containerMarkId,
+} from "../world/MissionContainersView";
+import { AccessMarks, accessPaint } from "../world/materials/AccessPaint";
 import { Minimap } from "../ui/Minimap";
 import { PlayerHealthBar } from "../ui/PlayerHealthBar";
 import { PlayerUtilities } from "../inventory/PlayerUtilities";
@@ -305,6 +310,12 @@ export class Game {
   /** Whether each generator runs (and so each lighting circuit): see PowerCircuits. */
   private readonly power = new PowerState();
   private readonly generatorView = new GeneratorView();
+  /**
+   * The access paint on everything that can be used (containers, the cutoff
+   * lever, the generators' panels, the stash's throwables): which one is in
+   * focus, and which are spent. See AccessPaint.
+   */
+  private readonly accessMarks = new AccessMarks();
   private readonly generatorSmoke = new GeneratorSmoke(ARENA_LAYOUT.generators);
   /** Who this client plays (testing: either role may break the slab). */
   private readonly localRole: PlayerRole = "batman";
@@ -413,7 +424,7 @@ export class Game {
    */
   private readonly pickupState = new Map<
     string,
-    { mesh: THREE.Object3D; readyAt: number }
+    { mesh: THREE.Object3D; readyAt: number; marks?: THREE.Mesh }
   >();
   /** A short message after using a generator panel, and when it goes away (ms). */
   private fuelNotice = "";
@@ -423,7 +434,7 @@ export class Game {
   /** This match's containers and what has been opened and taken (the authority). */
   private containerState = new ContainerState(planMatch(0));
   private stopContainerSync: () => void = () => undefined;
-  private readonly containerView = new MissionContainersView();
+  private readonly containerView = new MissionContainersView(this.accessMarks);
   /** A collision box for every place a solid container stands (off while unused). */
   private readonly containerSolids = new Map<string, BoxSolid>();
   /** The search under way: the container, its time, where it began, the health then. */
@@ -734,6 +745,7 @@ export class Game {
       this.electricView = new ElectricPuddleView(
         puddles,
         ARENA_LAYOUT.powerCutoff,
+        this.accessMarks,
       );
       this.arena.group.add(this.electricView.group);
     }
@@ -848,7 +860,11 @@ export class Game {
     // floodlight smashed and dark.
     this.arena.setBreached(true);
     this.buildExtractionMarker();
-    this.generatorView.attach(this.arena.group, ARENA_LAYOUT.generators);
+    this.generatorView.attach(
+      this.arena.group,
+      ARENA_LAYOUT.generators,
+      this.accessMarks,
+    );
     this.arena.group.add(this.generatorSmoke.group);
     this.renderer.scene.add(
       this.flameLight,
@@ -1479,6 +1495,91 @@ export class Game {
     }
 
     this.climbPrompt.style.visibility = text ? "visible" : "hidden";
+    this.updateAccessMarks(armoryText !== null);
+  }
+
+  /**
+   * The access paint follows what can be done: the marked thing E would act
+   * on now is in focus (a little brighter); the cutoff lever once thrown, and
+   * a generator cooling down, are spent (dimmed); a stash item's marks go
+   * with it. Drawn only: nothing here changes what E does.
+   */
+  private updateAccessMarks(atArmory: boolean): void {
+    for (const state of this.pickupState.values()) {
+      if (state.marks) state.marks.visible = state.mesh.visible;
+    }
+
+    this.accessMarks.setSpent(CUTOFF_MARK_ID, !this.electricHazard.live);
+
+    const now = performance.now() / 1000;
+
+    for (const g of ARENA_LAYOUT.generators) {
+      this.accessMarks.setSpent(
+        generatorMarkId(g.id),
+        !this.power.isOn(g.circuit) &&
+          this.power.secondsUntilRestart(g.circuit, now) > 0,
+      );
+    }
+
+    this.accessMarks.focus(this.accessFocus(atArmory));
+  }
+
+  /**
+   * The marked thing E would act on now, taken in E's own order (see
+   * updateClimb), or null: nothing marked, or something unmarked first (the
+   * Armory's chain and door, a vent, the slab, a roof cover).
+   */
+  private accessFocus(atArmory: boolean): string | null {
+    if (this.search) {
+      return containerMarkId(this.search.id);
+    }
+
+    if (
+      atArmory ||
+      this.player.isClimbing ||
+      this.player.isInVent ||
+      this.playerCombatant.isDead() ||
+      this.player.ventEntryInReach() ||
+      this.ceilingSlabInReach() ||
+      this.slideCoverInReach() ||
+      this.ventGrilleInReach()
+    ) {
+      return null;
+    }
+
+    const pickup = this.pickupInReach();
+
+    if (pickup) {
+      if (!isMissionPickup(pickup.type)) {
+        return `pickup:${pickup.id}`;
+      }
+
+      // A component is taken out of its open container: that is what is marked.
+      const at = this.containerState.whereRevealed(
+        componentForPickup(pickup.type).id,
+      );
+
+      return at ? containerMarkId(at) : null;
+    }
+
+    const container = this.containerInReach();
+
+    if (container) {
+      return containerMarkId(container.id);
+    }
+
+    if (this.electricHazard.live && this.atCutoff()) {
+      return CUTOFF_MARK_ID;
+    }
+
+    const g = this.generatorAtPanel();
+
+    // (A running generator is nothing to a thug: it is not lit up for one.)
+    if (g && (!this.power.isOn(g.circuit) || canShutDown(this.localRole))) {
+      return generatorMarkId(g.id);
+    }
+
+    return null;
   }
 
   private readonly armoryReach = {
@@ -2475,8 +2576,56 @@ export class Game {
       mesh.rotation.set(0, pickup.x * 3.1, 0);
       mesh.name = pickup.id;
       this.arena.group.add(mesh);
-      this.pickupState.set(pickup.id, { mesh, readyAt: 0 });
+
+      const marks = Game.pickupMarks(mesh, pickup.y);
+
+      this.arena.group.add(marks);
+      this.accessMarks.add(`pickup:${pickup.id}`, marks);
+      this.pickupState.set(pickup.id, { mesh, readyAt: 0, marks });
     }
+  }
+
+  /**
+   * Access paint for an item lying where it can be taken: four small corner
+   * angles painted on the surface round it (`surfaceY`), clear of its
+   * outline. Shown while the item is there.
+   */
+  private static pickupMarks(item: THREE.Object3D, surfaceY: number): THREE.Mesh {
+    const box = new THREE.Box3().setFromObject(item);
+    const cx = (box.min.x + box.max.x) / 2;
+    const cz = (box.min.z + box.max.z) / 2;
+    const hx = (box.max.x - box.min.x) / 2 + 0.03;
+    const hz = (box.max.z - box.min.z) / 2 + 0.03;
+    const leg = 0.045;
+    const w = 0.012;
+    const t = 0.003;
+    const y = surfaceY + t / 2 + 0.0005;
+    const parts: THREE.BufferGeometry[] = [];
+
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        parts.push(
+          new THREE.BoxGeometry(leg, t, w).translate(
+            cx + sx * (hx - leg / 2),
+            y,
+            cz + sz * (hz - w / 2),
+          ),
+          new THREE.BoxGeometry(w, t, leg - w).translate(
+            cx + sx * (hx - w / 2),
+            y,
+            cz + sz * (hz - w - (leg - w) / 2),
+          ),
+        );
+      }
+    }
+
+    const mesh = new THREE.Mesh(mergeGeometries(parts, false), accessPaint());
+
+    for (const p of parts) p.dispose();
+
+    mesh.name = "access-marks";
+
+    return mesh;
   }
 
   /** Brings back any pickup whose time is up. */

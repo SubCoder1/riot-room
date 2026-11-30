@@ -1,10 +1,15 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
 import type {
   ElectricPuddleDefinition,
   PowerCutoffDefinition,
 } from "../world/ArenaLayout";
+import { AccessMarks, accessPaint } from "../world/materials/AccessPaint";
 import { onPuddle, outlineFactor } from "../world/PuddleOutline";
+
+/** The access marks' id of the Power Room's cutoff lever (see AccessMarks). */
+export const CUTOFF_MARK_ID = "cutoff";
 
 /** A cheap, repeatable 0..1 number from two numbers. */
 function hash(a: number, b: number): number {
@@ -111,9 +116,14 @@ export class ElectricPuddleView {
   private lastTime = -1;
   private seed = 1;
 
+  /** The lever's access paint (its geometry is this view's to dispose). */
+  private readonly markMeshes: THREE.Mesh[] = [];
+
+  /** `marks`: where the lever's access paint is registered (as CUTOFF_MARK_ID). */
   constructor(
     puddles: readonly ElectricPuddleDefinition[],
     cutoff: PowerCutoffDefinition | undefined,
+    marks: AccessMarks = new AccessMarks(),
   ) {
     this.puddle = puddles[0];
     this.group.name = "ElectricPuddle";
@@ -408,10 +418,94 @@ export class ElectricPuddleView {
       this.handle.geometry.translate(0, -0.13, 0);
       this.handle.position.set(0, 0.02, 0.09);
       lever.add(box, plate, hub, this.handle, lamp);
+      this.addCutoffMarks(lever, marks);
       this.group.add(lever);
     }
 
     this.setLive(true);
+  }
+
+  /**
+   * The lever's access paint (lever terms: the box's face at z 0.05, the hub
+   * at y 0.02): a border round the face of the box, wrapped a little onto
+   * its sides so its edge still shows from along the wall; the arc the
+   * handle is thrown along, painted on the face with an arrowhead at its
+   * foot; and a sleeve on the grip, which swings with the handle. The brass
+   * plate, the lamp and the hub are left clear.
+   */
+  private addCutoffMarks(lever: THREE.Group, marks: AccessMarks): void {
+    const W = 0.34;
+    const H = 0.46;
+    const FACE = 0.05;
+    const band = 0.016;
+    const t = 0.004;
+    const wrap = 0.024;
+    const parts: THREE.BufferGeometry[] = [];
+    const box = (
+      w: number,
+      h: number,
+      d: number,
+      x: number,
+      y: number,
+      z: number,
+    ): void => {
+      parts.push(new THREE.BoxGeometry(w, h, d).translate(x, y, z));
+    };
+
+    // The border on the face.
+    for (const s of [-1, 1]) {
+      box(W, band, t, 0, s * (H / 2 - band / 2), FACE + t / 2);
+      box(band, H - 2 * band, t, s * (W / 2 - band / 2), 0, FACE + t / 2);
+    }
+
+    // ...wrapped round onto the sides, top and bottom at the front edge.
+    for (const s of [-1, 1]) {
+      box(t, H + 2 * t, wrap, s * (W / 2 + t / 2), 0, FACE - wrap / 2 + t);
+      box(W, t, wrap, 0, s * (H / 2 + t / 2), FACE - wrap / 2 + t);
+    }
+
+    // The throw: from up and to the right, round past the lamp's side, down.
+    const r = 0.119;
+    const from = THREE.MathUtils.degToRad(-80);
+    const sweep = THREE.MathUtils.degToRad(135);
+
+    parts.push(
+      new THREE.RingGeometry(r - 0.006, r + 0.006, 24, 1, from, sweep).translate(
+        0,
+        0.02,
+        FACE + 0.002,
+      ),
+    );
+
+    // The arrowhead at the foot of the arc, pointing on round (clockwise).
+    const end = new THREE.Vector2(Math.cos(from), Math.sin(from)).multiplyScalar(r);
+    const out = new THREE.Vector2(Math.cos(from), Math.sin(from));
+    const along = new THREE.Vector2(Math.sin(from), -Math.cos(from));
+    const head = new THREE.Shape([
+      end.clone().addScaledVector(out, 0.022),
+      end.clone().addScaledVector(along, 0.036),
+      end.clone().addScaledVector(out, -0.022),
+    ]);
+
+    parts.push(new THREE.ShapeGeometry(head).translate(0, 0.02, FACE + 0.002));
+
+    const paint = new THREE.Mesh(mergeGeometries(parts, false), accessPaint());
+
+    for (const p of parts) p.dispose();
+
+    paint.name = "access-marks";
+    lever.add(paint);
+
+    // The grip: the outer end of the handle (it reaches 0.26 from the hub).
+    const grip = new THREE.Mesh(
+      new THREE.BoxGeometry(0.05, 0.085, 0.05).translate(0, -0.215, 0),
+      accessPaint(),
+    );
+
+    grip.name = "access-marks";
+    this.handle.add(grip);
+    marks.add(CUTOFF_MARK_ID, paint, grip);
+    this.markMeshes.push(paint, grip);
   }
 
   /** Shows the lever thrown or not, and the lamp's colour. */
@@ -647,6 +741,9 @@ export class ElectricPuddleView {
     }
 
     this.ripples[0]?.ring.geometry.dispose();
+
+    for (const m of this.markMeshes) m.geometry.dispose();
+
     this.glowMap.dispose();
     this.lampMaterial.dispose();
     this.group.removeFromParent();

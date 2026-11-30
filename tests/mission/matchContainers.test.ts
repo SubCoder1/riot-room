@@ -23,7 +23,12 @@ import {
 import {
   MARKED_SITES,
   MissionContainersView,
+  containerMarkId,
 } from "../../src/world/MissionContainersView";
+import {
+  AccessMarks,
+  accessPaint,
+} from "../../src/world/materials/AccessPaint";
 import { createVenomItems } from "../../src/world/VenomItems";
 
 const SEEDS = Array.from({ length: 200 }, (_, i) => i * 7919 + 13);
@@ -274,7 +279,7 @@ describe("The access markings (yellow: something that can be searched)", () => {
     factory.dispose();
   });
 
-  it("shows them on the chamber's and the storage bay's containers only, while there is something to do", () => {
+  it("shows them on every site's containers, while there is something to do", () => {
     const view = new MissionContainersView();
 
     for (const seed of SEEDS.slice(0, 20)) {
@@ -304,6 +309,71 @@ describe("The access markings (yellow: something that can be searched)", () => {
 
     expect(MARKED_SITES.has("ruins")).toBe(true);
     expect(MARKED_SITES.has("storage")).toBe(true);
+    expect(MARKED_SITES.has("rooftop")).toBe(true);
     view.dispose();
+  });
+
+  it("registers each container's marks, so the one aimed at can be lit up", () => {
+    const marks = new AccessMarks();
+    const view = new MissionContainersView(marks);
+    const plan = planMatch(SEEDS[0]);
+
+    view.layout(plan);
+
+    for (const c of plan.containers) {
+      expect(marks.has(containerMarkId(c.id)), c.id).toBe(true);
+    }
+
+    const [first] = plan.containers;
+
+    marks.focus(containerMarkId(first.id));
+    expect(marks.stateOf(containerMarkId(first.id))).toBe("focus");
+    view.dispose();
+  });
+});
+
+describe("The access paint (one look for everything that can be used)", () => {
+  it("is shared: idle, focus and spent are three materials of one program", () => {
+    const idle = accessPaint("idle");
+    const focus = accessPaint("focus");
+    const spent = accessPaint("spent");
+
+    expect(accessPaint("idle")).toBe(idle);
+
+    for (const m of [idle, focus, spent]) {
+      expect(m.emissive.getHex()).toBe(ACCESS_YELLOW);
+      expect(m.customProgramCacheKey()).toBe("access-paint");
+    }
+
+    // Restrained: focus is brighter than idle, spent dimmer, none a lamp.
+    expect(focus.emissiveIntensity).toBeGreaterThan(idle.emissiveIntensity);
+    expect(spent.emissiveIntensity).toBeLessThan(idle.emissiveIntensity);
+    expect(focus.emissiveIntensity).toBeLessThan(1);
+  });
+
+  it("puts the focused thing in focus, and keeps a spent one dim even when aimed at", () => {
+    const marks = new AccessMarks();
+    const a = new THREE.Mesh(new THREE.BoxGeometry());
+    const b = new THREE.Mesh(new THREE.BoxGeometry());
+
+    marks.add("a", a);
+    marks.add("b", b);
+    expect(a.material).toBe(accessPaint("idle"));
+
+    marks.focus("a");
+    expect(a.material).toBe(accessPaint("focus"));
+    expect(b.material).toBe(accessPaint("idle"));
+
+    marks.focus("b");
+    expect(a.material).toBe(accessPaint("idle"));
+    expect(b.material).toBe(accessPaint("focus"));
+
+    marks.setSpent("b", true);
+    expect(b.material).toBe(accessPaint("spent"));
+    marks.setSpent("b", false);
+    expect(b.material).toBe(accessPaint("focus"));
+
+    marks.focus(null);
+    expect(b.material).toBe(accessPaint("idle"));
   });
 });

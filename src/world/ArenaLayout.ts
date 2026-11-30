@@ -767,6 +767,8 @@ export interface GeneratorDefinition {
   panel: { x: number; z: number };
   /** Its red indicator lamp (world position), drawn by the game. */
   indicator: { x: number; y: number; z: number };
+  /** How wide its control panel's plate is (centred on the indicator), for its access paint. */
+  panelWidth?: number;
   /** Id of the pile (`PileDefinition.id`) that is its body. */
   body: string;
   /** Where its exhaust comes out (world), for the smoke. */

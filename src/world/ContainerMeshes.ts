@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
 import { CONTAINER_SIZE, type ContainerKind } from "./ContainerSlots";
+import { ACCESS_YELLOW, accessPaint } from "./materials/AccessPaint";
 
 /**
  * The mission containers as they are drawn: each is a body (a tray with its
@@ -213,11 +214,11 @@ const CRATE_EDGE = 0x727866;
 const SCRATCH = 0x8a8c80;
 const RUST = 0x4e3626;
 /**
- * Safety yellow: the mark of something that can be searched. Brighter and
- * cleaner than any warning paint on the chamber's props (those are a faded
+ * Safety yellow: the mark of something that can be used (see AccessPaint).
+ * Brighter and cleaner than any warning paint on the props (those are a faded
  * ochre), and drawn with a faint glow of its own so it reads in the dark.
  */
-export const ACCESS_YELLOW = 0xf0b40c;
+export { ACCESS_YELLOW };
 
 /**
  * The access markings fitted to a container: an angle of yellow on each of
@@ -774,17 +775,11 @@ export class ContainerMeshFactory {
     metalness: 0.35,
   });
   /**
-   * The access markings' paint: safety yellow with a faint glow of its own
-   * (like reflective tape catching what light there is), so a marked
-   * container reads from across a dark room.
+   * The access markings' paint: the map's shared access paint (brushed safety
+   * yellow with a faint glow of its own), so a marked container reads from
+   * across a dark room. Its look (idle, in focus) is the game's to set.
    */
-  private readonly markMaterial = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.5,
-    metalness: 0.05,
-    emissive: ACCESS_YELLOW,
-    emissiveIntensity: 0.28,
-  });
+  private readonly markMaterial = accessPaint("idle");
 
   public create(kind: ContainerKind): ContainerModel {
     let geometry = this.kinds.get(kind);
@@ -881,7 +876,6 @@ export class ContainerMeshFactory {
       }
     }
     this.material.dispose();
-    this.markMaterial.dispose();
   }
 }
 

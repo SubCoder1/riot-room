@@ -1,6 +1,82 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
 import type { GeneratorDefinition } from "../world/ArenaLayout";
+import { AccessMarks, accessPaint } from "../world/materials/AccessPaint";
+
+/** The access marks' id of a generator's control panel (see AccessMarks). */
+export function generatorMarkId(id: string): string {
+  return `generator:${id}`;
+}
+
+/**
+ * A generator's control panel in access paint, in world terms (see
+ * PowerGrid's `buildGenerator`: the plate is 0.26 m high from 0.22 m above
+ * the skid, its face 14.5 mm behind the indicator lamp; three toggle switches
+ * stand out of it, 0.24 to 0.29 m up). A border round the plate's face,
+ * wrapped onto its edges, and a sleeve on the tip of each switch; the gauge,
+ * the lamps and the sockets are left clear.
+ */
+function panelMarks(g: GeneratorDefinition): THREE.BufferGeometry {
+  // Out of the panel (n), and along it (the plate's width).
+  const nx0 = g.panel.x - g.indicator.x;
+  const nz0 = g.panel.z - g.indicator.z;
+  const len = Math.hypot(nx0, nz0) || 1;
+  const nx = nx0 / len;
+  const nz = nz0 / len;
+  const tx = nz;
+  const tz = -nx;
+  const turn = Math.atan2(nx, nz);
+  const base = g.indicator.y - 0.32;
+  const W = g.panelWidth ?? 0.42;
+  const H = 0.26;
+  const mid = base + 0.22 + H / 2;
+  const band = 0.016;
+  const t = 0.005;
+  const wrap = 0.02;
+  const parts: THREE.BufferGeometry[] = [];
+  /** A box: `a` along the panel, `y` up, `b` out from the plate's face. */
+  const box = (
+    w: number,
+    h: number,
+    d: number,
+    a: number,
+    y: number,
+    b: number,
+  ): void => {
+    const out = b - 0.0145;
+
+    parts.push(
+      new THREE.BoxGeometry(w, h, d)
+        .rotateY(turn)
+        .translate(
+          g.indicator.x + tx * a + nx * out,
+          y,
+          g.indicator.z + tz * a + nz * out,
+        ),
+    );
+  };
+
+  for (const s of [-1, 1]) {
+    // The border on the face...
+    box(W, band, t, 0, mid + s * (H / 2 - band / 2), t / 2);
+    box(band, H - 2 * band, t, s * (W / 2 - band / 2), mid, t / 2);
+    // ...and round its edges.
+    box(t, H + 2 * t, wrap, s * (W / 2 + t / 2), mid, t - wrap / 2);
+    box(W, t, wrap, 0, mid + s * (H / 2 + t / 2), t - wrap / 2);
+  }
+
+  // The switches' tips (each 35 mm wide and 25 mm deep, its face 12.5 mm out).
+  for (const a of [-0.08, 0.02, 0.1]) {
+    box(0.039, 0.024, 0.029, a, base + 0.278, 0.0025);
+  }
+
+  const merged = mergeGeometries(parts, false);
+
+  for (const p of parts) p.dispose();
+
+  return merged;
+}
 
 /** A soft round glow, drawn once and shared. */
 function glowTexture(): THREE.DataTexture {
@@ -48,6 +124,8 @@ interface Running {
  */
 export class GeneratorView {
   private readonly running = new Map<string, Running>();
+  /** The panels' access paint (their geometry is this view's to dispose). */
+  private readonly markMeshes: THREE.Mesh[] = [];
   private readonly texture = glowTexture();
   private readonly lampGeometry = new THREE.SphereGeometry(0.018, 10, 8);
   private readonly lampMaterial = new THREE.MeshBasicMaterial({
@@ -64,10 +142,15 @@ export class GeneratorView {
     fog: false,
   });
 
-  /** Finds each generator's body in the arena and puts its lamp on it. */
+  /**
+   * Finds each generator's body in the arena and puts its lamp on it, and its
+   * control panel's access paint (registered in `marks` as
+   * `generatorMarkId(id)`).
+   */
   public attach(
     arena: THREE.Object3D,
     generators: readonly GeneratorDefinition[],
+    marks: AccessMarks = new AccessMarks(),
   ): void {
     for (const g of generators) {
       const body = arena.getObjectByName(`anim:${g.body}`) ?? null;
@@ -80,6 +163,13 @@ export class GeneratorView {
       halo.renderOrder = 6;
       // On the body, so the lamp shakes with the panel it sits in.
       (body ?? arena).add(lamp, halo);
+
+      const paint = new THREE.Mesh(panelMarks(g), accessPaint());
+
+      paint.name = "access-marks";
+      (body ?? arena).add(paint);
+      marks.add(generatorMarkId(g.id), paint);
+      this.markMeshes.push(paint);
       this.running.set(g.id, {
         body,
         lamp,
@@ -129,6 +219,11 @@ export class GeneratorView {
   }
 
   public dispose(): void {
+    for (const m of this.markMeshes) {
+      m.geometry.dispose();
+      m.removeFromParent();
+    }
+
     this.texture.dispose();
     this.lampGeometry.dispose();
     this.lampMaterial.dispose();

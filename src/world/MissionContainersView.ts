@@ -5,6 +5,7 @@ import { ContainerMeshFactory, type ContainerModel } from "./ContainerMeshes";
 import type { ContainerSite } from "../mission/VenomComponents";
 import type { ContainerSlot } from "./ContainerSlots";
 import { createVenomItems, type ItemModels } from "./VenomItems";
+import { AccessMarks } from "./materials/AccessPaint";
 
 /**
  * Draws the match's mission containers where the plan puts them, and what
@@ -16,14 +17,21 @@ import { createVenomItems, type ItemModels } from "./VenomItems";
  */
 
 /**
- * The sites whose containers carry the yellow access markings: the Ruins
- * chamber and its storage bay, where yellow is the sign of something that can
- * be searched (and nothing merely decorative is painted that way).
+ * The sites whose containers carry the yellow access markings: every one (the
+ * Ruins chamber, its storage bay and the roof). Bright access yellow is the
+ * map's one sign of something that can be used (see AccessPaint), and nothing
+ * merely decorative is painted that way.
  */
 export const MARKED_SITES: ReadonlySet<ContainerSite> = new Set<ContainerSite>([
   "ruins",
   "storage",
+  "rooftop",
 ]);
+
+/** The access marks' id of a container (see AccessMarks). */
+export function containerMarkId(containerId: string): string {
+  return `container:${containerId}`;
+}
 
 interface Shown {
   model: ContainerModel;
@@ -52,7 +60,11 @@ export class MissionContainersView {
   private readonly holding = new Map<string, string>();
   private time = 0;
 
-  constructor() {
+  /** `marks`: where each container's access paint is registered (its look is set there). */
+  private readonly marks: AccessMarks;
+
+  constructor(marks: AccessMarks = new AccessMarks()) {
+    this.marks = marks;
     this.group.name = "mission-containers";
   }
 
@@ -77,6 +89,7 @@ export class MissionContainersView {
 
         model.group.name = `container:${c.id}`;
         this.group.add(model.group);
+        this.marks.add(containerMarkId(c.id), ...model.marks);
         s = { model, slot: c.slot, marked: false, open: 0, target: 0, search: -1 };
         this.shown.set(c.id, s);
       }
