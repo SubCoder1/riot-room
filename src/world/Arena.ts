@@ -23,6 +23,7 @@ import { BarrelFire } from "./BarrelFire";
 import { BLINKING_LAMP, FLICKERING, nightLights } from "./NightLights";
 import { createRain } from "./Rain";
 import {
+  circuitLit,
   circuitOfLamp,
   emergencyCircuitOf,
   type Circuit,
@@ -68,10 +69,6 @@ export class Arena {
     interior: 1,
     exterior: 1,
   };
-  private readonly circuitChangedAt: Record<Circuit, number> = {
-    interior: 0,
-    exterior: 0,
-  };
   private readonly circuitLamps: Array<{
     id: string;
     circuit: Circuit;
@@ -81,12 +78,10 @@ export class Arena {
     base: THREE.Color;
     glow: THREE.Object3D | null;
     rainBase: THREE.Vector4 | null;
-    /** The level last shown, and the level now (0 out, 1 on). */
+    /** The level last shown; how far its fade has got; the level it shows (0 out, 1 on). */
     applied: number;
     level: number;
-    /** Its turn in the circuit (0 = nearest the generator) and how many there are. */
-    rank: number;
-    count: number;
+    shown: number;
   }> = [];
 
   constructor(layout: ArenaLayout = ARENA_LAYOUT) {
@@ -166,24 +161,21 @@ export class Arena {
   }
 
   /**
-   * Switches a lighting circuit on or off (its generator started or stopped).
-   * The lamps do not all change at once: going off they die one by one (the
-   * nearest the generator first, the farthest last), and coming on they start
-   * in the reverse order, the last to die the first back. Each fades over half
-   * a second. The lamps stay in the scene (taking one out changes every shader).
+   * Switches a generator's circuit on or off. Every lamp that loses (or gets
+   * back) its supply starts fading in the same frame and they fade together,
+   * over FADE seconds, so the facility loses power at once: see SUPPLIED_BY
+   * (the Power Room's generator feeds the outdoor circuit as well). Asked
+   * again for the state it is already going to, nothing changes; switched
+   * back mid-fade, each lamp turns round from where it is. The lamps stay in
+   * the scene (taking one out changes every shader).
    */
   public setCircuitPower(circuit: Circuit, on: boolean): void {
-    const target = on ? 1 : 0;
-
-    if (this.circuitTarget[circuit] !== target) {
-      this.circuitTarget[circuit] = target;
-      this.circuitChangedAt[circuit] = this.time;
-    }
+    this.circuitTarget[circuit] = on ? 1 : 0;
   }
 
   /** 0 to 1: how lit a lamp is now (1 = fully on; 1 for a lamp on no circuit). */
   public lampLevelOf(id: string): number {
-    return this.circuitLamps.find((lamp) => lamp.id === id)?.level ?? 1;
+    return this.circuitLamps.find((lamp) => lamp.id === id)?.shown ?? 1;
   }
 
   /** The lamps on each circuit, found once the night's lamps are built. */
@@ -208,63 +200,46 @@ export class Arena {
         // (An emergency lamp starts out: the circuits start on.)
         applied: 1,
         level: emergency !== null ? 0 : 1,
-        rank: 0,
-        count: 1,
-      });
-    }
-
-    // Each circuit's order: nearest its generator first.
-    for (const circuit of ["interior", "exterior"] as const) {
-      const generator = this.layout.generators.find(
-        (g) => g.circuit === circuit,
-      );
-      const lamps = this.circuitLamps.filter(
-        (l) => l.circuit === circuit && !l.invert,
-      );
-      const distance = (l: (typeof lamps)[number]): number =>
-        generator
-          ? Math.hypot(
-              l.light.position.x - generator.panel.x,
-              l.light.position.z - generator.panel.z,
-            )
-          : 0;
-
-      lamps.sort((a, b) => distance(a) - distance(b));
-      lamps.forEach((lamp, i) => {
-        lamp.rank = i;
-        lamp.count = lamps.length;
+        shown: emergency !== null ? 0 : 1,
       });
     }
   }
 
-  /** Seconds between one lamp's change and the next's. */
-  private static readonly STAGGER = 0.35;
+  /** Seconds a lamp takes to fade fully out (or back on) when its supply changes. */
+  public static readonly FADE = 1.4;
 
-  /** Fades each lamp toward its circuit's target once its turn has come. */
+  /**
+   * Fades every lamp toward its supply's state at one shared rate, so lamps
+   * whose supply changed in the same frame move in step: they start together
+   * and are out together. The fade eases in and out (a brownout, not a cut).
+   */
   private updateCircuits(dt: number): void {
+    const running = (c: Circuit): boolean => this.circuitTarget[c] === 1;
+
     for (const lamp of this.circuitLamps) {
-      const circuitOn = this.circuitTarget[lamp.circuit];
-      const target = lamp.invert ? 1 - circuitOn : circuitOn;
-      const turn = lamp.invert
-        ? 0
-        : target === 0
-          ? lamp.rank
-          : lamp.count - 1 - lamp.rank;
-      const due =
-        this.time - this.circuitChangedAt[lamp.circuit] >= turn * Arena.STAGGER;
+      const target = lamp.invert
+        ? 1 - this.circuitTarget[lamp.circuit]
+        : circuitLit(lamp.circuit, running)
+          ? 1
+          : 0;
 
-      if (lamp.level !== target && due) {
-        lamp.level += (target - lamp.level) * (1 - Math.exp(-7 * dt));
+      if (lamp.level !== target) {
+        const step = dt / Arena.FADE;
 
-        if (Math.abs(target - lamp.level) < 0.004) {
-          lamp.level = target;
-        }
+        lamp.level =
+          target > lamp.level
+            ? Math.min(target, lamp.level + step)
+            : Math.max(target, lamp.level - step);
       }
 
-      const level = lamp.level;
+      const t = lamp.level;
+      const level = t * t * (3 - 2 * t);
 
-      // Fully on and already shown so: the night's own flicker rules.
-      if (level === 1 && lamp.applied === 1) {
+      lamp.shown = level;
+
+      // Fully on (the night's own flicker rules) or fully out, and already
+      // shown so: nothing to do.
+      if (level === lamp.applied && (level === 1 || level === 0)) {
         continue;
       }
 

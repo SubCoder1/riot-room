@@ -2444,6 +2444,11 @@ export interface JunkBulbGlow {
   group: THREE.Group;
   /** Shows or hides one bulb's glass and halo (it breaks, or is whole again). */
   setLit(bulb: { x: number; z: number }, lit: boolean): void;
+  /**
+   * How lit one bulb's glass and halo are (0 out, 1 full): they fade with the
+   * lamp's own level as the power goes or comes back.
+   */
+  setLevel(bulb: { x: number; z: number }, level: number): void;
   dispose(): void;
 }
 
@@ -2472,7 +2477,7 @@ export function createJunkBulbGlow(floorY: number): JunkBulbGlow {
   ).map(([r, y]) => new THREE.Vector2(r, y));
   const geometry = new THREE.LatheGeometry(profile, 20);
   // The glass: warm and slightly see-through, and the hot filament inside it.
-  const glassMaterial = new THREE.MeshBasicMaterial({
+  const glassBase = new THREE.MeshBasicMaterial({
     color: 0xffdf9c,
     toneMapped: false,
     fog: false,
@@ -2480,7 +2485,7 @@ export function createJunkBulbGlow(floorY: number): JunkBulbGlow {
     transparent: true,
     opacity: 0.92,
   });
-  const coreMaterial = new THREE.MeshBasicMaterial({
+  const coreBase = new THREE.MeshBasicMaterial({
     color: 0xffffff,
     toneMapped: false,
     fog: false,
@@ -2513,7 +2518,7 @@ export function createJunkBulbGlow(floorY: number): JunkBulbGlow {
   haloTexture.needsUpdate = true;
 
   // Two layers: a tight bright bloom and a wide faint one.
-  const tightMaterial = new THREE.SpriteMaterial({
+  const tightBase = new THREE.SpriteMaterial({
     map: haloTexture,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
@@ -2521,7 +2526,7 @@ export function createJunkBulbGlow(floorY: number): JunkBulbGlow {
     opacity: 0.9,
     fog: false,
   });
-  const wideMaterial = new THREE.SpriteMaterial({
+  const wideBase = new THREE.SpriteMaterial({
     map: haloTexture,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
@@ -2531,11 +2536,28 @@ export function createJunkBulbGlow(floorY: number): JunkBulbGlow {
   });
 
   const parts = new Map<{ x: number; z: number }, THREE.Object3D[]>();
+  /** Each bulb's own copies of the materials, so each fades on its own. */
+  const own = new Map<
+    { x: number; z: number },
+    Array<{ material: THREE.MeshBasicMaterial | THREE.SpriteMaterial; color: THREE.Color; opacity: number }>
+  >();
 
   for (const bulb of GLOWING_BULBS) {
     const y = floorY + bulb.y;
     const mine: THREE.Object3D[] = [];
+    const glassMaterial = glassBase.clone();
+    const coreMaterial = coreBase.clone();
+    const tightMaterial = tightBase.clone();
+    const wideMaterial = wideBase.clone();
 
+    own.set(
+      bulb,
+      [glassMaterial, coreMaterial, tightMaterial, wideMaterial].map((m) => ({
+        material: m,
+        color: m.color.clone(),
+        opacity: m.opacity,
+      })),
+    );
     parts.set(bulb, mine);
     const glass = new THREE.Mesh(geometry, glassMaterial);
     const core = new THREE.Mesh(geometry, coreMaterial);
@@ -2560,21 +2582,40 @@ export function createJunkBulbGlow(floorY: number): JunkBulbGlow {
     }
   }
 
+  const setLevel = (bulb: { x: number; z: number }, level: number): void => {
+    const k = Math.min(Math.max(level, 0), 1);
+
+    for (const [known, objects] of parts) {
+      if (known.x !== bulb.x || known.z !== bulb.z) continue;
+
+      objects.forEach((object) => (object.visible = k > 0.005));
+
+      for (const m of own.get(known) ?? []) {
+        // The glass darkens toward the cold glass it is; the halo thins away.
+        if (m.material instanceof THREE.SpriteMaterial) {
+          m.material.opacity = m.opacity * k;
+        } else {
+          m.material.color.copy(m.color).multiplyScalar(0.08 + 0.92 * k);
+        }
+      }
+    }
+  };
+
   return {
     group,
     setLit(bulb, lit): void {
-      for (const [known, objects] of parts) {
-        if (known.x === bulb.x && known.z === bulb.z) {
-          objects.forEach((object) => (object.visible = lit));
-        }
-      }
+      setLevel(bulb, lit ? 1 : 0);
     },
+    setLevel,
     dispose(): void {
       geometry.dispose();
-      glassMaterial.dispose();
-      coreMaterial.dispose();
-      tightMaterial.dispose();
-      wideMaterial.dispose();
+
+      for (const list of own.values()) {
+        for (const m of list) m.material.dispose();
+      }
+
+      for (const m of [glassBase, coreBase, tightBase, wideBase]) m.dispose();
+
       haloTexture.dispose();
       group.removeFromParent();
     },

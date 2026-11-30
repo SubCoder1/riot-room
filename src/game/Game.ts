@@ -2940,17 +2940,17 @@ export class Game {
       [YARD_BULB, "light-room-yard"],
     ];
 
-    // Each bulb's glass goes with its own lamp, one by one.
+    // Each bulb's glass fades with its own lamp.
     for (const [bulb, id] of bulbs) {
-      this.junkBulbs.setLit(bulb, this.arena.lampLevelOf(id) > 0.3);
+      this.junkBulbs.setLevel(bulb, this.arena.lampLevelOf(id));
     }
 
     // The slab's bulb is gone for good once the slab breaks.
     const slabLamp = this.arena.lampLevelOf("bulb-power-a");
 
-    this.junkBulbs.setLit(
+    this.junkBulbs.setLevel(
       POWER_BULB,
-      slabLamp > 0.3 && !this.ceilingSlab.broken,
+      this.ceilingSlab.broken ? 0 : slabLamp,
     );
     slabBulb.power.value = this.ceilingSlab.broken ? 0 : slabLamp;
 

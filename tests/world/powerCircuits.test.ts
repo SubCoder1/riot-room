@@ -167,69 +167,92 @@ describe("The lamps follow their circuit", () => {
     expect(lamp("halogen-roof-east").visible).toBe(true);
   });
 
-  it("the lamps go out one by one, and come back in the reverse order", () => {
-    const ids = lampsOf("exterior");
-    const reached = (up: boolean): string[] => {
-      const order: string[] = [];
+  it("the Power Room generator off: every facility lamp fades together, in one go", () => {
+    const ids = [...lampsOf("interior"), ...lampsOf("exterior")];
 
-      for (let t = 0; t < 10; t += 0.05) {
-        arena.update(0.05);
-
-        for (const id of ids) {
-          const lit = arena.lampLevelOf(id) > 0.5;
-
-          if (lit === up && !order.includes(id)) {
-            order.push(id);
-          }
-        }
-      }
-
-      return order;
-    };
-
+    arena.setCircuitPower("interior", true);
     arena.setCircuitPower("exterior", true);
     settle();
-    arena.setCircuitPower("exterior", false);
-    // Not all at once: a moment in, some are still fully lit and some are dark.
-    for (let t = 0; t < 0.9; t += 0.05) {
+    arena.setCircuitPower("interior", false);
+
+    // They all start in the same frame...
+    arena.update(0.05);
+
+    for (const id of ids) {
+      expect(arena.lampLevelOf(id), id).toBeLessThan(1);
+    }
+
+    // ...and stay level with each other the whole way down.
+    for (let t = 0.05; t < Arena.FADE + 0.2; t += 0.05) {
+      const levels = ids.map((id) => arena.lampLevelOf(id));
+
+      expect(Math.max(...levels) - Math.min(...levels)).toBeLessThan(1e-9);
       arena.update(0.05);
     }
-    const levels = ids.map((id) => arena.lampLevelOf(id));
 
-    expect(Math.min(...levels)).toBeLessThan(0.5);
-    expect(Math.max(...levels)).toBe(1);
-
-    const offOrder: string[] = ids.filter((id) => arena.lampLevelOf(id) <= 0.5);
-
-    for (const id of reached(false)) {
-      if (!offOrder.includes(id)) {
-        offOrder.push(id);
-      }
+    for (const id of ids) {
+      expect(arena.lampLevelOf(id), id).toBe(0);
     }
-
-    expect(offOrder).toHaveLength(ids.length);
-
-    arena.setCircuitPower("exterior", true);
-
-    const onOrder = reached(true);
-
-    expect(onOrder).toHaveLength(ids.length);
-    // The last to go out is the first back.
-    expect(onOrder[0]).toBe(offOrder[offOrder.length - 1]);
-    expect(onOrder[onOrder.length - 1]).toBe(offOrder[0]);
   });
 
-  it("switching the indoor generator off darkens the room lamps and tubes, and the outdoor ones are untouched", () => {
+  it("asked again mid-fade, nothing restarts; switched back mid-fade, it turns round from where it is", () => {
+    arena.setCircuitPower("interior", true);
+    settle();
+    arena.setCircuitPower("interior", false);
+
+    for (let t = 0; t < Arena.FADE / 2; t += 0.05) arena.update(0.05);
+
+    const half = arena.lampLevelOf("tube-armory-1");
+
+    expect(half).toBeGreaterThan(0.05);
+    expect(half).toBeLessThan(0.95);
+
+    // (The same request again: the fade goes on down, it does not start over.)
+    arena.setCircuitPower("interior", false);
+    arena.update(0.05);
+
+    const low = arena.lampLevelOf("tube-armory-1");
+
+    expect(low).toBeLessThan(half);
+
+    arena.setCircuitPower("interior", true);
+    arena.update(0.05);
+
+    // Rising again from where it was, not jumped back to full.
+    const back = arena.lampLevelOf("tube-armory-1");
+
+    expect(back).toBeGreaterThan(low);
+    // (One step down and one back up: where it was, no further.)
+    expect(back).toBeLessThanOrEqual(half + 1e-9);
+    settle();
+    expect(arena.lampLevelOf("tube-armory-1")).toBe(1);
+  });
+
+  it("switching the Power Room generator off darkens the whole facility, indoors and out, and never the Ruins", () => {
+    const ruins = [
+      "indicator-ruins-pit",
+      "indicator-ruins-entrance",
+      "indicator-ruins-chamber-mid",
+      "indicator-ruins-chamber-east",
+      "indicator-ruins-chamber-far",
+    ];
+    const ruinsBefore = ruins.map(brightness);
+
     arena.setCircuitPower("exterior", true);
     arena.setCircuitPower("interior", false);
     settle();
 
-    for (const id of lampsOf("interior")) {
+    for (const id of [...lampsOf("interior"), ...lampsOf("exterior")]) {
       expect(brightness(id), id).toBeLessThan(0.01);
     }
 
-    expect(brightness("halogen-roof-east")).toBeGreaterThan(0.5);
-    expect(brightness("indicator-ruins-pit")).toBeGreaterThan(0.1);
+    // The storage room's halogen (it shines in through the glass roof).
+    expect(brightness("halogen-wall-storage")).toBeLessThan(0.01);
+    ruins.forEach((id, i) => {
+      expect(brightness(id), id).toBeCloseTo(ruinsBefore[i]);
+    });
+    // The Power Room's red emergency lamp is on instead.
+    expect(arena.lampLevelOf("emergency-power-room")).toBe(1);
   });
 
   it("a halogen head goes black when its circuit is off (no white lens left)", () => {

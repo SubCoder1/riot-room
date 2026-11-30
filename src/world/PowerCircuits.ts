@@ -5,7 +5,8 @@
  *     light outside the building: the floodlights on their masts, the work
  *     lamps on walls and roofs, the scaffold and yard lamps.
  *   - interior: the generator in the Power (Generator) room runs every light
- *     inside it: room lamps, tube lights, hanging bulbs and work lights.
+ *     inside it: room lamps, tube lights, hanging bulbs and work lights. It is
+ *     also the main supply the outdoor circuit is fed through (SUPPLIED_BY).
  *
  * Which circuit a lamp belongs to is listed here by id (so a new lamp has to be
  * given a circuit on purpose: the tests fail until it is). The state is plain
@@ -23,6 +24,27 @@ export const CIRCUIT_GENERATOR: Readonly<Record<Circuit, string>> = {
   interior: "generator-main",
   exterior: "generator-roof",
 };
+
+/**
+ * What each circuit's lamps need running to be lit. The Power Room generator
+ * is the facility's main supply: everything electric is distributed from the
+ * Power Room's boards, the roof generator's outdoor circuit included. So
+ * stopping the Power Room generator darkens the whole facility at once (all
+ * but the Ruins, which are on no circuit), and stopping the roof generator
+ * only the outdoor lamps.
+ */
+export const SUPPLIED_BY: Readonly<Record<Circuit, readonly Circuit[]>> = {
+  interior: ["interior"],
+  exterior: ["exterior", "interior"],
+};
+
+/** Whether a circuit's lamps have power, given which generators run. */
+export function circuitLit(
+  circuit: Circuit,
+  running: (circuit: Circuit) => boolean,
+): boolean {
+  return SUPPLIED_BY[circuit].every(running);
+}
 
 /** Lamps outside the building: on masts, walls and roofs, in the open yard. */
 const EXTERIOR_LAMPS: ReadonlySet<string> = new Set([
