@@ -1,4 +1,8 @@
-import type { ArenaLayout, DecalDefinition } from "./ArenaLayout";
+import {
+  groundBase,
+  type ArenaLayout,
+  type DecalDefinition,
+} from "./ArenaLayout";
 
 /**
  * Where the floors are dirtier than the rest: the worn patch in front of every
@@ -98,12 +102,16 @@ export function addWeathering(layout: ArenaLayout): void {
       const dx = door.side === "e" ? out : door.side === "w" ? -out : 0;
       const dz = door.side === "s" ? out : door.side === "n" ? -out : 0;
 
+      const x = (alongX ? door.at : wallX) + dx;
+      const z = (alongX ? wallZ : door.at) + dz;
+
       add({
         id,
         kind: "wear",
-        x: (alongX ? door.at : wallX) + dx,
-        z: (alongX ? wallZ : door.at) + dz,
-        y: room.floorY,
+        x,
+        z,
+        // (Outside a room sunk below the ground, the ground is still at 0.)
+        y: room.floorY < 0 ? groundBase(layout, x, z) : room.floorY,
         width: alongX ? along : across,
         depth: alongX ? across : along,
         rotation: (unit(id, 3) - 0.5) * 0.12,

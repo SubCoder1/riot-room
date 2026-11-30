@@ -211,7 +211,7 @@ export function createPuddles(
     }
 
     if (
-      !openAt(solids, x, z, y) ||
+      !openAt(solids, x, z, y, 1, collision.groundBase(x, z)) ||
       ventBlocksNear(grates, x, z, radius + 0.3).length > 0 ||
       onElectric(x, z, radius * 1.4) ||
       // Not touching another puddle.

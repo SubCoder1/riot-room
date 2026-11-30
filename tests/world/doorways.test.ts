@@ -76,9 +76,14 @@ describe("Every doorway is fitted properly into its wall", () => {
       for (const reach of [0.8, -0.8]) {
         const x = o.x + o.outX * reach;
         const z = o.z + o.outZ * reach;
+        // (A room sunk below the ground is entered down steps: stand on them.)
+        const feet =
+          room.floorY < 0
+            ? world.floorBelow(x, z, 0.05).y
+            : room.floorY;
 
         expect(
-          world.isBlocked(x, z, room.floorY, 0.35, 1.0),
+          world.isBlocked(x, z, feet, 0.35, 1.0),
           `${room.id} ${door.side}: blocked ${reach} m from the opening at ${x.toFixed(2)}, ${z.toFixed(2)}`,
         ).toBe(false);
       }

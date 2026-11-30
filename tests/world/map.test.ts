@@ -998,8 +998,10 @@ describe("Scale and traps", () => {
     for (const s of [...layout.walls, ...layout.platforms] as BoxSolid[]) {
       const level = s.base ?? s.bottom ?? 0;
 
-      // Only things standing on a floor that are taller than a step.
-      if (level === 0 || s.height - level <= 0.46) continue;
+      // Only things standing on a floor that are taller than a step (on the
+      // upper floors: the ground floor, and the Ruins chamber sunk below
+      // it, are judged by the walking tests).
+      if (level <= 0 || s.height - level <= 0.46) continue;
       if (s.role === "floor" || s.role === "roof" || s.role === "catwalk") {
         continue;
       }

@@ -193,8 +193,12 @@ describe("Ground and walls", () => {
           const at = edge + inward * offset;
           const x = horizontal ? door.at : at;
           const z = horizontal ? at : door.at;
+          // A room sunk below the ground (the Ruins chamber) is entered at the
+          // ground's level and steps lead down: stand on what is there.
+          const feet =
+            room.floorY < 0 ? world.floorBelow(x, z, 0.05).y : room.floorY;
 
-          return !world.isBlocked(x, z, room.floorY, PLAYER_RADIUS);
+          return !world.isBlocked(x, z, feet, PLAYER_RADIUS);
         };
 
         // In the doorway itself and a metre inside.

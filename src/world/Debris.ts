@@ -1,4 +1,4 @@
-import { allSolids, type Solid } from "./ArenaLayout";
+import { allSolids, groundBase, type Solid } from "./ArenaLayout";
 import { Pieces, rng } from "./FittingPieces";
 import type { MapBuilder } from "./MapParts";
 import { ventBlocks, ventBlocksNear } from "./Vents";
@@ -155,6 +155,8 @@ function footprintDistance(solid: Solid, x: number, z: number): number {
 /**
  * Whether (x, z) is open floor at `level`: the highest surface under it is
  * that level, and no solid that reaches into a body's height is within a metre.
+ * `ground` is the bare ground there (0, or lower where the floor is sunk: the
+ * Ruins chamber), what is under it when no solid is.
  */
 export function openAt(
   solids: Solid[],
@@ -162,8 +164,9 @@ export function openAt(
   z: number,
   level: number,
   clearance = 1,
+  ground = 0,
 ): boolean {
-  let surface = 0;
+  let surface = ground;
 
   for (const solid of solids) {
     const top = solid.height;
@@ -204,7 +207,7 @@ export function furnishDebris(map: MapBuilder): void {
 
       // Open floor at this level, nowhere near a solid, outside every room.
       if (
-        !openAt(solids, x, z, level) ||
+        !openAt(solids, x, z, level, 1, groundBase(layout, x, z)) ||
         ventBlocksNear(grates, x, z, 1).length > 0 ||
         layout.rooms.some(
           (r) =>
@@ -228,7 +231,7 @@ export function furnishDebris(map: MapBuilder): void {
         // Each piece needs the floor under it: the scatter reaches a little
         // past the spot, and over a broken edge or a drop it would hang in
         // the air.
-        if (openAt(solids, px, pz, level, 0)) {
+        if (openAt(solids, px, pz, level, 0, groundBase(layout, px, pz))) {
           scrap(p, random, px, pz);
         }
       }

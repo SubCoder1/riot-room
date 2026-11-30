@@ -55,7 +55,11 @@ import {
 import { furnishBarracks } from "./Barracks";
 import { furnishConstructionSite } from "./ConstructionSite";
 import { furnishBreakRoom } from "./BreakRoom";
-import { CHAMBER_HOLLOWS, furnishRuinsChamber } from "./RuinsChamber";
+import {
+  CHAMBER_FLOOR,
+  CHAMBER_HOLLOWS,
+  furnishRuinsChamber,
+} from "./RuinsChamber";
 import { furnishRuins } from "./RuinsRoom";
 import { furnishVaultCase } from "./VaultCase";
 import { furnishSpawnAreas } from "./SpawnAreas";
@@ -677,7 +681,20 @@ function createUpperFloor(): ArenaLayout {
   // through the 4 m doorway the yard's staircase used to climb to. It is not a
   // spawn area: the only spawn yard is the north-west one, with its stairs.
   furnishRuins(map, F);
-  furnishRuinsChamber(map, F);
+  // The Ruins chamber and everything in it, authored on a floor at 0, sunk
+  // below the ground floor so its rooms are taller (see CHAMBER_FLOOR).
+  map.translateY(CHAMBER_FLOOR, () => {
+    furnishRuinsChamber(map, F);
+  });
+  map.sinkFloor(
+    CHAMBER_HOLLOWS.map(({ minX, maxX, minZ, maxZ }) => ({
+      minX,
+      maxX,
+      minZ,
+      maxZ,
+      y: CHAMBER_FLOOR,
+    })),
+  );
   const serverRoom = map.createRoom({
     id: "room-server",
     name: "The Ruins",
