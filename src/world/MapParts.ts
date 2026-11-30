@@ -1701,8 +1701,9 @@ export class MapBuilder {
    * Makes every substantial piece of a drawn fitting stop shots, throws and
    * sight (never a body), each by its own shape: a piece that lies square to
    * the axes is one block round it; a turned one (a sloping pipe, a leaning
-   * timber, a fallen column) is cut along its length into short blocks that
-   * follow it, so the open air beside it stays open. Pieces shorter than
+   * timber, a tilted panel, a fallen column), however little it is turned, is
+   * cut across each of its wide sides into small blocks that follow it, so
+   * the open air beside it stays open. Pieces shorter than
    * `minLength` or thinner across than `minThick` (wire, a pencil, a sheet of
    * paper) and soft cables are left out. `baseY` is the fitting's floor.
    * Returns how many blocks were added.
@@ -1729,41 +1730,61 @@ export class MapBuilder {
       }
 
       const m = rotationRows(e);
-      const long = sizes.indexOf(sorted[2]);
-      // Square to the axes: every one of its own axes lies along a world axis.
-      const square = [0, 1, 2].every(
-        (k) =>
-          Math.max(Math.abs(m[0][k]), Math.abs(m[1][k]), Math.abs(m[2][k])) >
-          0.98,
-      );
-      const step = square ? sorted[2] : Math.max(sorted[1], 0.1);
-      const pieces = Math.max(1, Math.round(sorted[2] / step));
+      const [hx0, hy0, hz0] = halfExtents(e);
+      // How much bigger one box round the whole piece is than the piece.
+      const overshoot = (8 * hx0 * hy0 * hz0) / (e.sx * e.sy * e.sz);
+      // Cut it into cells across each of its own sides wider than `cell`, so
+      // each cell's box stays close to it: a turned panel, slab or leaning
+      // beam (even one turned only a few degrees) is covered by a run or a
+      // sheet of small boxes that follow it, not one box round the lot. A
+      // piece square to the axes (or near enough that one box hardly grows)
+      // stays one box.
+      let cell = Math.min(Math.max(sorted[0] * 1.5, 0.12), sorted[2] / 2);
+      const counts = (): number[] =>
+        overshoot < 1.25
+          ? [1, 1, 1]
+          : sizes.map((s) => Math.max(1, Math.round(s / cell)));
+
+      // (A cap on blocks per piece: coarser cells for the very largest.)
+      while (counts().reduce((a, b) => a * b, 1) > 160) {
+        cell *= 1.25;
+      }
+
+      const [nx, ny, nz] = counts();
       const part: PileElement = {
         ...e,
-        sx: long === 0 ? sorted[2] / pieces : e.sx,
-        sy: long === 1 ? sorted[2] / pieces : e.sy,
-        sz: long === 2 ? sorted[2] / pieces : e.sz,
+        sx: e.sx / nx,
+        sy: e.sy / ny,
+        sz: e.sz / nz,
       };
       const [hx, hy, hz] = halfExtents(part);
+      let k = 0;
 
-      for (let k = 0; k < pieces; k++) {
-        const along = ((k + 0.5) / pieces - 0.5) * sorted[2];
-        const x = e.x + m[0][long] * along;
-        const y = baseY + e.y + m[1][long] * along;
-        const z = e.z + m[2][long] * along;
+      for (let a = 0; a < nx; a++) {
+        for (let b = 0; b < ny; b++) {
+          for (let c = 0; c < nz; c++) {
+            // The cell's centre in the piece's own axes, then in the world.
+            const u = ((a + 0.5) / nx - 0.5) * e.sx;
+            const v = ((b + 0.5) / ny - 0.5) * e.sy;
+            const w = ((c + 0.5) / nz - 0.5) * e.sz;
+            const x = e.x + m[0][0] * u + m[0][1] * v + m[0][2] * w;
+            const y = baseY + e.y + m[1][0] * u + m[1][1] * v + m[1][2] * w;
+            const z = e.z + m[2][0] * u + m[2][1] * v + m[2][2] * w;
 
-        solids.push({
-          kind: "box",
-          id: `${id}-shot-${i}-${k}`,
-          role: "prop",
-          hidden: true,
-          minX: x - hx,
-          maxX: x + hx,
-          minZ: z - hz,
-          maxZ: z + hz,
-          bottom: y - hy,
-          height: y + hy,
-        });
+            solids.push({
+              kind: "box",
+              id: `${id}-shot-${i}-${k++}`,
+              role: "prop",
+              hidden: true,
+              minX: x - hx,
+              maxX: x + hx,
+              minZ: z - hz,
+              maxZ: z + hz,
+              bottom: y - hy,
+              height: y + hy,
+            });
+          }
+        }
       }
     });
 
