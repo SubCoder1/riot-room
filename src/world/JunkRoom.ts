@@ -952,6 +952,22 @@ class Ground {
     }
   }
 
+  /**
+   * Where a piece is over the point (x, z): its [underside, top] there, by
+   * its turned box shrunk by `shrink`, or null if the point is not under it.
+   */
+  public static spanAt(
+    e: PileElement,
+    x: number,
+    z: number,
+    shrink = 1,
+  ): [number, number] | null {
+    const { m, h } = Ground.frame(e, shrink);
+    const s = Ground.span(m, h, x - e.x, z - e.z);
+
+    return s ? [e.y + s[0], e.y + s[1]] : null;
+  }
+
   /** Records a piece that was set by hand (a leaning slab) so the rest go round it. */
   public occupy(e: PileElement): void {
     for (const [x, z, , over] of this.columns(e, 1)) {
@@ -1049,7 +1065,7 @@ function heapPieces(
   p: Pieces,
   random: () => number,
   heaps: readonly Heap[],
-): void {
+): PileElement[] {
   const area = heaps.reduce(
     (a, h) => ({
       minX: Math.min(a.minX, h.minX),
@@ -1568,6 +1584,568 @@ function heapPieces(
       });
     }
   }
+
+  // ---- Inside the pile: what fills it (after everything above, each from
+  // its own random stream, so nothing laid above moves). It is worked out
+  // against the pieces where they will finally be: the map lifts a piece
+  // whose box reaches well under the floor until the box rests on it (see
+  // MapParts.createFitting), so that is done here first (and is then a no-op
+  // there).
+  for (const e of p.elements) {
+    const sink = halfExtents(e)[1] - e.y;
+
+    if (sink > 0.04 && sink < 0.4 && e.sy > 0.05) {
+      e.y += sink;
+    }
+  }
+
+  const before = p.elements.length;
+
+  fillHollows(p, heaps, area);
+  buriedRebar(p, area);
+
+  // Handed back separately: the pile's collision is fitted to what was there
+  // before (unchanged), and these are set exactly where they were worked
+  // out, by their drawn shape (not lifted by their boxes).
+  return p.elements.splice(before);
+}
+
+type Point3 = [number, number, number];
+
+/** The pile's bricks (as laid in it above): muted and dusty, fired clay under plaster dust. */
+const FILL_BRICKS = [
+  0x6a4a40, 0x765242, 0x5c4038, 0x6b605a, 0x7c5e4c, 0x4f4640,
+];
+
+/** How much of a piece's box its drawn shape fills (a rock is rounder than its box). */
+const solidShrink = (e: PileElement): number =>
+  e.shape === "rock" || e.shape === "chunk"
+    ? 0.82
+    : e.shape === "slab"
+      ? 0.92
+      : 1;
+
+/** Whether a point is on the pile's own ground (inside the walls, clear of the drums at its edge). */
+const pileFloor = (x: number, z: number): boolean =>
+  x > X0 + 0.06 &&
+  z > Z0 + 0.06 &&
+  Math.hypot(x + 9.5, z + 23.25) > 0.75 &&
+  Math.hypot(x + 8.4, z + 23.4) > 0.75;
+
+/** The vertical extent of a piece over (x, z) by its drawn size, or null. */
+const solidSpan = (
+  e: PileElement,
+  x: number,
+  z: number,
+): [number, number] | null => Ground.spanAt(e, x, z, solidShrink(e));
+
+/**
+ * The open stretches in the column at (x, z): from the floor up, the spaces
+ * between the pieces stacked there ([bottom, top]; top is Infinity over the
+ * last piece).
+ */
+function hollowsAt(
+  elements: readonly PileElement[],
+  x: number,
+  z: number,
+): Array<[number, number]> {
+  const spans: Array<[number, number]> = [];
+
+  for (const e of elements) {
+    const s = solidSpan(e, x, z);
+
+    if (s) spans.push(s);
+  }
+
+  spans.sort((a, b) => a[0] - b[0]);
+
+  const out: Array<[number, number]> = [];
+  let level = 0;
+
+  for (const [under, over] of spans) {
+    if (under > level) out.push([level, under]);
+
+    level = Math.max(level, over);
+  }
+
+  out.push([level, Infinity]);
+
+  return out;
+}
+
+/**
+ * Fills the pile's hollows with rubble: the dark spaces under the girders and
+ * the slabs of the second layer, the pockets between the big lumps, and the
+ * floor still seen between pieces deep in the pile. Each piece is wedged into
+ * a hollow: set on what is under it and, where something covers the hollow,
+ * reaching up to bear on it, so it holds what is over it instead of standing
+ * apart. The biggest hollows go first, then what is left of them, so a tall
+ * one fills with a stack of pieces of different sizes, not one block.
+ */
+function fillHollows(
+  p: Pieces,
+  heaps: readonly Heap[],
+  area: { minX: number; maxX: number; minZ: number; maxZ: number },
+): void {
+  const random = rng(6007);
+  const STEP = 0.07;
+  // Where the pile is meant to be well built up: bare floor there is a hole
+  // seen through the pile, not its edge.
+  const deep = (x: number, z: number): boolean =>
+    heapHeight(heaps, x, z) > 0.45;
+
+  interface Hollow {
+    x: number;
+    z: number;
+    bottom: number;
+    top: number;
+  }
+
+  /** How big a hollow is (bare floor deep in the pile counts as a middling one). */
+  const sizeOf = (h: Hollow): number =>
+    Number.isFinite(h.top) ? h.top - h.bottom : 0.3;
+
+  /** The biggest hollow worth filling in the column at (x, z), if any. */
+  const hollowAt = (x: number, z: number): Hollow | null => {
+    let best: Hollow | null = null;
+
+    for (const [bottom, top] of hollowsAt(p.elements, x, z)) {
+      const covered = Number.isFinite(top);
+
+      if (covered && top - bottom < 0.075) continue;
+      if (!covered && !(bottom < 0.12 && deep(x, z))) continue;
+
+      const h = { x, z, bottom, top };
+
+      if (!best || sizeOf(h) > sizeOf(best)) best = h;
+    }
+
+    return best;
+  };
+
+  const candidates: Hollow[] = [];
+
+  for (let x = area.minX; x <= area.maxX + 0.5; x += STEP) {
+    for (let z = area.minZ; z <= area.maxZ + 0.5; z += STEP) {
+      if (!pileFloor(x, z) || heapHeight(heaps, x, z) < 0.15) continue;
+
+      const h = hollowAt(x, z);
+
+      if (h) candidates.push(h);
+    }
+  }
+
+  // What can be seen matters: the room is to the pile's east and south, so a
+  // hollow toward those sides counts for more than one deep in the corner,
+  // and the wedges behind the slabs leaning on the walls are not seen at all.
+  const exposure = (h: Hollow): number =>
+    Math.max(
+      Math.min(1, Math.max(0, (h.x - (X0 + 0.9)) / 2.5)),
+      Math.min(1, Math.max(0, (h.z - (Z0 + 0.9)) / 1.8)),
+    );
+  const worth = (h: Hollow): number => sizeOf(h) * (0.3 + exposure(h));
+
+  candidates.sort((a, b) => worth(b) - worth(a));
+
+  /** Whether a piece passes through what is already there (more than rubble nesting into rubble). */
+  const rubbly = (e: PileElement): boolean =>
+    e.shape === "rock" || e.shape === "chunk" || e.shape === "slab";
+  const clashes = (e: PileElement): boolean => {
+    const [hx, hy, hz] = halfExtents(e);
+    const near = p.elements.filter((o) => {
+      const [ox, oy, oz] = halfExtents(o);
+
+      return (
+        Math.abs(o.x - e.x) < hx + ox &&
+        Math.abs(o.z - e.z) < hz + oz &&
+        Math.abs(o.y - e.y) < hy + oy
+      );
+    });
+    let columns = 0;
+    let deep = 0;
+
+    for (let x = e.x - hx; x <= e.x + hx; x += 0.03) {
+      for (let z = e.z - hz; z <= e.z + hz; z += 0.03) {
+        const s = solidSpan(e, x, z);
+
+        if (!s) continue;
+
+        columns++;
+
+        let worst = 0;
+
+        for (const o of near) {
+          const t = solidSpan(o, x, z);
+
+          if (!t) continue;
+
+          const overlap = Math.min(s[1], t[1]) - Math.max(s[0], t[0]);
+
+          if (overlap <= 0) continue;
+
+          // Steel, boards, bricks and rods are never passed through.
+          if (!rubbly(o)) {
+            if (overlap > 0.01) return true;
+          } else {
+            worst = Math.max(worst, overlap / (s[1] - s[0]));
+          }
+        }
+
+        // (A brick is a hard, square piece: it nests less than a lump.)
+        if (worst > (e.shape === "brick" ? 0.2 : 0.35)) deep++;
+      }
+    }
+
+    return columns === 0 || deep > columns * 0.2;
+  };
+
+  let placed = 0;
+  // A hollow too tall for one piece is filled with another on top of it: its
+  // place is tried again until it is filled (or nothing fits).
+  const queue = candidates.map((c) => ({ ...c, again: 0 }));
+
+  while (queue.length > 0 && placed < 560) {
+    const c = queue.shift()!;
+
+    if (c.x < X0 + 0.5 || c.z < Z0 + 0.5) continue;
+
+    // What is left of it now (earlier pieces may have filled it).
+    const now = hollowAt(c.x, c.z);
+
+    if (!now) continue;
+
+    const covered = Number.isFinite(now.top);
+    const room = covered ? now.top - now.bottom : 0.5;
+
+    if (room < 0.075) continue;
+
+    // A big hollow takes a big lump or a broken piece of slab, a small one a
+    // fragment or a brick (whole or broken: the pile has brick walling in it);
+    // mostly rough rock, a few squarer chunks of masonry.
+    let reach = Math.min(0.7, Math.max(0.12, room * between(random, 0.9, 1.5)));
+    const kind = random();
+    const brick = random() < (room < 0.22 ? 0.5 : 0.22);
+    const shape: PileElement["shape"] = brick
+      ? "brick"
+      : reach > 0.35 && kind < 0.3
+        ? "slab"
+        : kind < 0.85
+          ? "rock"
+          : "chunk";
+
+    if (brick) {
+      // A whole brick, or a broken end of one.
+      reach = random() < 0.6 ? 0.22 : between(random, 0.11, 0.17);
+    }
+
+    const yaw = between(random, 0, Math.PI * 2);
+    let done = false;
+
+    // Tried smaller until it fits among what is round it.
+    for (let n = 0; n < 5 && reach > 0.09 && !done; n++, reach *= 0.75) {
+      const along = reach;
+      const across = brick ? 0.105 : reach * between(random, 0.6, 0.95);
+      const mid = now.bottom + Math.min(room, brick ? 0.07 : reach * 0.5) * 0.5;
+      const floors: number[] = [now.bottom];
+      let top = Infinity;
+      let blocked = 0;
+      let samples = 0;
+
+      for (let i = -2; i <= 2; i++) {
+        for (let k = -2; k <= 2; k++) {
+          const u = (i / 2) * along * 0.42;
+          const v = (k / 2) * across * 0.42;
+          const sx = c.x + u * Math.cos(yaw) + v * Math.sin(yaw);
+          const sz = c.z - u * Math.sin(yaw) + v * Math.cos(yaw);
+
+          samples++;
+
+          if (!pileFloor(sx, sz)) {
+            blocked += 3;
+            continue;
+          }
+
+          // The hollow this sample is in at the piece's middle height: it
+          // stands on the highest floor and reaches the lowest cover of them.
+          const open = hollowsAt(p.elements, sx, sz).find(
+            ([b, t]) => b <= mid && t >= mid,
+          );
+
+          if (open) {
+            floors.push(open[0]);
+            top = Math.min(top, open[1]);
+          } else {
+            blocked++;
+          }
+        }
+      }
+
+      // It settles onto what is under most of it, pressing a few
+      // centimetres into a high point rather than balancing on it (as the
+      // pile's own pieces do, see Ground.restingHeight).
+      floors.sort((a, b) => a - b);
+
+      const highest = floors[floors.length - 1];
+      const bottom = Math.max(
+        floors[Math.floor(0.8 * (floors.length - 1))],
+        highest - 0.04,
+      );
+      const space = top - bottom;
+
+      if (blocked > samples * 0.24 || space < (brick ? 0.075 : 0.06)) {
+        // (A brick is a brick: it is not tried smaller.)
+        if (brick) break;
+
+        continue;
+      }
+
+      // Its footing is not level enough: it would bridge a pit on the rims
+      // round it. A smaller piece drops into the pit instead.
+      if (highest - floors[Math.floor(0.5 * (floors.length - 1))] > 0.035) {
+        continue;
+      }
+
+      // Never taller than it is wide (a lump, not a post; a slab is a
+      // plate): up to what covers it if that is close (a hair into it, so it
+      // bears on it), otherwise its own proportions, and the rest of the
+      // hollow is left for the next piece.
+      const most = brick
+        ? 0.07
+        : shape === "slab"
+          ? along * 0.35
+          : along * 0.85;
+      let height = brick
+        ? 0.07
+        : Number.isFinite(top)
+          ? Math.min(space + 0.012, most)
+          : most * between(random, 0.6, 0.95);
+
+      // Lowered if it would pass through something; given up if that is
+      // not enough.
+      for (let m = 0; m < 3 && !done; m++, height *= 0.8) {
+        if (height < 0.06 || (brick && m > 0)) break;
+
+        const e: PileElement = {
+          shape,
+          x: c.x,
+          y: 0,
+          z: c.z,
+          sx: along,
+          sy: height,
+          sz: across,
+          rx: between(random, -0.12, 0.12),
+          ry: yaw,
+          rz: between(random, -0.12, 0.12),
+          color: brick ? pick(random, FILL_BRICKS) : pick(random, CONCRETE),
+        };
+        const extent = meshExtent(e);
+
+        // Its lowest point a hair into what it stands on.
+        e.y = bottom - (extent ? extent.low : -e.sy / 2) - 0.01;
+
+        if (clashes(e)) continue;
+
+        p.elements.push(e);
+        placed++;
+        done = true;
+      }
+    }
+
+    // Something left over it still: try the place again (up to a few times).
+    if (done && covered && c.again < 5) {
+      queue.push({ ...c, again: c.again + 1 });
+    }
+  }
+}
+
+/**
+ * Reinforcement in the pile: bars that came down with the concrete, each
+ * still buried at one end in a big lump or slab. Some run out of it on the
+ * slant until they come to rest on another piece or the floor, kinked on
+ * the way; some stick out of the broken edge and are bent over. Their
+ * lengths, thicknesses and turns all differ.
+ */
+function buriedRebar(
+  p: Pieces,
+  area: { minX: number; maxX: number; minZ: number; maxZ: number },
+): void {
+  const random = rng(4129);
+  const STEEL = [0x30353a, 0x2b2f33, 0x383d42];
+  const hosts = p.elements.filter(
+    (e) =>
+      (e.shape === "rock" || e.shape === "slab") &&
+      Math.max(e.sx, e.sz) > 0.35 &&
+      e.y > 0.12,
+  );
+  const within = (e: PileElement, q: Point3): boolean => {
+    const s = solidSpan(e, q[0], q[2]);
+
+    return !!s && q[1] > s[0] && q[1] < s[1];
+  };
+  /** Whether a point is inside any solid piece but `except`. */
+  const solidAt = (q: Point3, except: PileElement): boolean =>
+    p.elements.some(
+      (e) =>
+        e !== except &&
+        e.shape !== "pipe" &&
+        e.shape !== "cable" &&
+        within(e, q),
+    );
+  const onPile = (x: number, z: number): boolean =>
+    x < area.maxX + 0.5 && z < area.maxZ + 0.5 && pileFloor(x, z);
+  const segment = (
+    a: Point3,
+    b: Point3,
+    thick: number,
+    color: number,
+  ): void => {
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const dz = b[2] - a[2];
+    const length = Math.hypot(dx, dy, dz);
+
+    if (length < 0.01) return;
+
+    p.elements.push({
+      shape: "pipe",
+      x: (a[0] + b[0]) / 2,
+      y: (a[1] + b[1]) / 2,
+      z: (a[2] + b[2]) / 2,
+      // A touch long, so the lengths of a bent bar meet at the bend.
+      sx: length + thick * 0.5,
+      sy: thick,
+      sz: thick,
+      rx: 0,
+      ry: Math.atan2(-dz, dx),
+      rz: Math.asin(dy / length),
+      color,
+    });
+  };
+
+  let made = 0;
+
+  for (let n = 0; n < 200 && made < 18 && hosts.length > 0; n++) {
+    const host = pick(random, hosts);
+    const [hx, hy, hz] = halfExtents(host);
+    const thick = between(random, 0.012, 0.03);
+    const color = random() < 0.55 ? pick(random, RUSTY) : pick(random, STEEL);
+    const yaw = between(random, 0, Math.PI * 2);
+    const out: Point3 = [Math.cos(yaw), 0, -Math.sin(yaw)];
+    // Buried inside the host, toward its far side and low in it.
+    const start: Point3 = [
+      host.x - out[0] * Math.min(hx, hz) * 0.3,
+      host.y - hy * 0.2,
+      host.z - out[2] * Math.min(hx, hz) * 0.3,
+    ];
+
+    if (!within(host, start)) continue;
+
+    const diagonal = random() < 0.6;
+    // Diagonal: down at 10 to 35 degrees until it meets something. Sticking
+    // out: about level, then bent over.
+    const pitch = diagonal
+      ? -between(random, 0.17, 0.6)
+      : between(random, -0.08, 0.2);
+    const dir: Point3 = [
+      out[0] * Math.cos(pitch),
+      Math.sin(pitch),
+      out[2] * Math.cos(pitch),
+    ];
+    let q: Point3 = start;
+    let left = diagonal
+      ? between(random, 0.6, 1.7)
+      : between(random, 0.25, 0.6);
+    let buried = 0;
+    let emerged = false;
+    let landed = false;
+    let lost = false;
+
+    // A centimetre or two at a time: out of the host, then on until it rests
+    // on something (or, sticking out, until its length is used).
+    while (left > 0) {
+      const next: Point3 = [
+        q[0] + dir[0] * 0.02,
+        q[1] + dir[1] * 0.02,
+        q[2] + dir[2] * 0.02,
+      ];
+
+      if (!onPile(next[0], next[2])) {
+        lost = true;
+        break;
+      }
+
+      if (!emerged && within(host, next)) {
+        buried += 0.02;
+      } else {
+        emerged = true;
+
+        // Touching the floor, or another piece under it or in its way: it
+        // rests there (it never runs on through anything).
+        if (
+          next[1] <= thick / 2 + 0.004 ||
+          solidAt(next, host) ||
+          solidAt([next[0], next[1] - thick / 2, next[2]], host)
+        ) {
+          landed = true;
+          q = next;
+          break;
+        }
+
+        left -= 0.02;
+      }
+
+      q = next;
+    }
+
+    const free =
+      Math.hypot(q[0] - start[0], q[1] - start[1], q[2] - start[2]) - buried;
+
+    // Held at both ends (a diagonal one), or by a good length buried in the
+    // concrete (one sticking out); otherwise not used.
+    if (lost || buried < 0.12 || free < 0.15 || (diagonal && !landed)) continue;
+
+    const points: Point3[] = [start];
+
+    if (diagonal) {
+      // A kink or two on the way down, a slight twist: it is not straight.
+      const kinks = random() < 0.5 ? 1 : 2;
+
+      for (let k = 1; k <= kinks; k++) {
+        const t = (buried + (free * k) / (kinks + 1)) / (buried + free);
+        const side = (random() - 0.5) * 0.06;
+
+        points.push([
+          start[0] + (q[0] - start[0]) * t + out[2] * side,
+          start[1] + (q[1] - start[1]) * t + (random() - 0.5) * 0.02,
+          start[2] + (q[2] - start[2]) * t - out[0] * side,
+        ]);
+      }
+
+      points.push(q);
+    } else {
+      // Out of the broken edge, then bent over and down (not reaching
+      // anything: held by the concrete it is buried in).
+      points.push(q);
+
+      const drop = Math.max(0.05, Math.min(0.28, q[1] * 0.5));
+      const turn = yaw + (random() - 0.5) * 0.9;
+      const end: Point3 = [
+        q[0] + Math.cos(turn) * drop * 0.6,
+        q[1] - drop,
+        q[2] - Math.sin(turn) * drop * 0.6,
+      ];
+
+      if (onPile(end[0], end[2]) && end[1] > thick && !solidAt(end, host)) {
+        points.push(end);
+      }
+    }
+
+    for (let i = 1; i < points.length; i++) {
+      segment(points[i - 1], points[i], thick, color);
+    }
+
+    made++;
+  }
 }
 
 /** The ceiling's beams, tray, pipe and lamps, and the walls' conduit and stains. */
@@ -2042,8 +2620,12 @@ export function furnishJunkRoom(map: MapBuilder, floorY: number): void {
     const p = new Pieces();
 
     // (Its own random stream: what is laid out after it does not depend on it.)
-    heapPieces(p, rng(8128), heaps);
-    map.createFitting("junk-pile", F, p.elements, heaps);
+    const inside = heapPieces(p, rng(8128), heaps);
+    const pile = map.createFitting("junk-pile", F, p.elements, heaps);
+
+    // The rubble and bars filling the pile's hollows: drawn with it, added
+    // after its collision is made (so that is exactly as before).
+    pile.elements.push(...inside);
   }
 
   // ------------------------------------------- the fallen rack, west wall
