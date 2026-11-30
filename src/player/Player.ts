@@ -1123,6 +1123,11 @@ export class Player {
     this.velocity.y -= this.gravity * dt;
 
     const headBefore = this.position.y + HEAD_ABOVE_EYE;
+    // Where the feet were before this frame's fall: a step is measured from
+    // here. (Measured after it, the sag gravity gives a body standing still,
+    // g dt^2, reads as a step up once frames are long: at under ~50 fps every
+    // idle frame "climbed" a centimetre or two and the drawn body shook.)
+    const feetBeforeFall = this.position.y - this.eyeHeight;
 
     this.position.y += this.velocity.y * dt;
 
@@ -1209,7 +1214,7 @@ export class Player {
     this.grounded = false;
 
     if (feetY <= groundY || snapDown) {
-      const rise = groundY - feetY;
+      const rise = groundY - feetBeforeFall;
 
       if (wasGrounded && Math.abs(rise) > 0.01 && Math.abs(rise) <= STEP_UP) {
         this.stepLag = clamp(this.stepLag + rise, -STEP_UP, STEP_UP);
