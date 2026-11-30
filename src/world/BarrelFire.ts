@@ -18,7 +18,27 @@ const MOUTH_RADIUS = 0.22;
 
 const flameGeometry = createFlameGeometry(FLAME_OUTER_BOTTOM, FLAME_OUTER_TOP);
 const coreGeometry = createFlameGeometry(FLAME_INNER_BOTTOM, FLAME_INNER_TOP);
-const flameMaterial = createFlameMaterial(0.9);
+/**
+ * A see-through flame is drawn twice, its far side and then its near side, as
+ * three draws a two-sided see-through material, but as two materials (two
+ * groups of the one geometry, drawn one after the other): drawing a two-sided
+ * one, three turns its side over twice a draw and marks it changed each time,
+ * so all its program's settings were worked out again on every draw.
+ */
+const flameMaterials = [THREE.BackSide, THREE.FrontSide].map((side) => {
+  const material = createFlameMaterial(0.9);
+
+  material.side = side;
+
+  return material;
+});
+
+for (const geometry of [flameGeometry, coreGeometry]) {
+  const count = geometry.index ? geometry.index.count : geometry.getAttribute("position").count;
+
+  geometry.addGroup(0, count, 0);
+  geometry.addGroup(0, count, 1);
+}
 const bedMaterial = new THREE.MeshBasicMaterial({
   color: 0xff6a1c,
   transparent: true,
@@ -74,8 +94,8 @@ export class BarrelFire {
       const angle = hash(this.seed, i) * Math.PI * 2;
       const radius =
         i === 0 ? 0 : MOUTH_RADIUS * (0.35 + 0.55 * hash(this.seed, i + 20));
-      const tongue = new THREE.Mesh(flameGeometry, flameMaterial);
-      const core = new THREE.Mesh(coreGeometry, flameMaterial);
+      const tongue = new THREE.Mesh(flameGeometry, flameMaterials);
+      const core = new THREE.Mesh(coreGeometry, flameMaterials);
 
       tongue.position.set(
         Math.cos(angle) * radius,
@@ -86,8 +106,8 @@ export class BarrelFire {
       // (After the floor's see-through surfaces, as FireZoneView's flames.)
       tongue.renderOrder = 4.5;
       core.renderOrder = 4.6;
-      tongue.frustumCulled = false;
-      core.frustumCulled = false;
+      // (Culled like anything else: its bounds follow its scale and sway.
+      // Never culled, every drum's flames were drawn from anywhere on the map.)
       tongue.name = "flame";
       this.tongues.push(tongue);
       this.cores.push(core);
@@ -97,7 +117,6 @@ export class BarrelFire {
     for (let i = 0; i < SPARKS; i++) {
       const spark = new THREE.Mesh(sparkGeometry, sparkMaterial);
 
-      spark.frustumCulled = false;
       this.sparks.push(spark);
       this.group.add(spark);
     }
