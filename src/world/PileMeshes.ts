@@ -240,10 +240,12 @@ function smooth3(x: number, y: number, z: number, salt: number): number {
  * A broken piece of concrete or stone: a rounded lump cut flat by a few
  * planes (the faces where it broke), its corners and faces roughened by two
  * scales of noise, smooth-shaded so the lumps catch light as lumps. Three
- * variants (different cuts and hills) are mixed through every heap.
+ * variants (different cuts and hills) are mixed through every heap. `detail`
+ * is how finely the lump is cut into faces before it is shaped (3: 320
+ * triangles; a pebble is drawn at 1, 80 triangles, see TINY).
  */
-function rockGeometry(variant: number): THREE.BufferGeometry {
-  const raw = new THREE.IcosahedronGeometry(0.5, 3);
+function rockGeometry(variant: number, detail = 3): THREE.BufferGeometry {
+  const raw = new THREE.IcosahedronGeometry(0.5, detail);
 
   raw.deleteAttribute("normal");
   raw.deleteAttribute("uv");
@@ -754,6 +756,15 @@ export function meshVertices(element: PileElement): THREE.Vector3[] | null {
 /** The side of the squares the map's pile pieces are merged in (m). */
 export const PILE_TILE = 8;
 
+/**
+ * A rock or plank whose longest side is under this (m) is drawn from a coarser
+ * source: a pebble from the same rock at a quarter of the faces, a splinter as
+ * a plain box with no grain lengths (a few pixels across: the extra faces only
+ * cost triangles in the view and in every shadow map). Only how it is drawn:
+ * where every piece lies was settled on the full rock (meshVertices).
+ */
+export const TINY = 0.1;
+
 /** The pieces of every pile, merged by kind of piece. */
 export function createPiles(layout: ArenaLayout): THREE.Group {
   const group = new THREE.Group();
@@ -789,12 +800,32 @@ export function createPiles(layout: ArenaLayout): THREE.Group {
     slab4: piece(slabGeometry(4)),
     pipe: pipeGeometry(),
     cable: cableGeometry(),
+    // The tiny ones (see TINY): the same three cuts of rock, and a box.
+    pebble0: piece(rockGeometry(0, 1)),
+    pebble1: piece(rockGeometry(1, 1)),
+    pebble2: piece(rockGeometry(2, 1)),
+    splinter: piece(brickGeometry()),
   };
-  /** Which source an element is drawn from (rocks come in three cuts). */
-  const sourceOf = (element: PileElement): keyof typeof sources =>
-    element.shape === "rock" || element.shape === "slab"
-      ? (`${element.shape}${Math.floor(noise3(element.x, 0, element.z, 7) * (element.shape === "slab" ? 5 : 3))}` as keyof typeof sources)
-      : element.shape;
+  /**
+   * Which source an element is drawn from (rocks come in three cuts). A tiny
+   * rock or plank in a pile that stays still is drawn from a coarser one (a
+   * running generator's piles are left as they were).
+   */
+  const sourceOf = (element: PileElement, still: boolean): keyof typeof sources => {
+    const tiny = still && Math.max(element.sx, element.sy, element.sz) < TINY;
+
+    if (element.shape === "rock" || element.shape === "slab") {
+      const cut = Math.floor(
+        noise3(element.x, 0, element.z, 7) * (element.shape === "slab" ? 5 : 3),
+      );
+
+      return (
+        tiny && element.shape === "rock" ? `pebble${cut}` : `${element.shape}${cut}`
+      ) as keyof typeof sources;
+    }
+
+    return tiny && element.shape === "plank" ? "splinter" : element.shape;
+  };
 
   group.name = "BuildingMaterial";
 
@@ -816,7 +847,7 @@ export function createPiles(layout: ArenaLayout): THREE.Group {
 
     for (const pile of piles) {
       for (const element of pile.elements) {
-        const key = sourceOf(element);
+        const key = sourceOf(element, !pile.animated);
         const shape =
           key === "chunk" || key === "pipe" || key === "cable" ? key : "piece";
         const where = tile

@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 
-import { createPiles } from "../../src/world/PileMeshes";
+import type { PileElement } from "../../src/world/ArenaLayout";
+import { createPiles, meshVertices, TINY } from "../../src/world/PileMeshes";
 import { ARENA_LAYOUT } from "../../src/world/UpperFloorMap";
 
 function meshes(group: THREE.Object3D): THREE.Mesh[] {
@@ -78,4 +79,95 @@ describe("createPiles (every piece is a lean copy of its shared source)", () => 
       }
     }
   }, 30000);
+});
+
+/** Triangles of each source shape as drawn (see PileMeshes' sources). */
+const TRIANGLES: Record<string, number> = {
+  bag: 360,
+  brick: 12,
+  plank: 68,
+  chunk: 20,
+  rock: 320,
+  slab: 308,
+  pipe: 216,
+  cable: 40,
+};
+
+function triangles(group: THREE.Object3D): number {
+  let n = 0;
+
+  for (const mesh of meshes(group)) {
+    const g = mesh.geometry;
+
+    n += (g.index ? g.index.count : g.getAttribute("position").count) / 3;
+  }
+
+  return n;
+}
+
+describe("createPiles (tiny pebbles and splinters drawn coarser)", () => {
+  const tiny = (e: PileElement): boolean => Math.max(e.sx, e.sy, e.sz) < TINY;
+
+  it("draws a tiny rock in 80 triangles and a tiny plank in 12, every other piece as before", () => {
+    let expected = 0;
+    let pebbles = 0;
+    let splinters = 0;
+
+    for (const pile of ARENA_LAYOUT.piles) {
+      for (const e of pile.elements) {
+        let n = TRIANGLES[e.shape];
+
+        // (A running generator's piles are left as they were.)
+        if (!pile.animated && tiny(e) && e.shape === "rock") {
+          n = 80;
+          pebbles++;
+        } else if (!pile.animated && tiny(e) && e.shape === "plank") {
+          n = 12;
+          splinters++;
+        }
+
+        expect(n, e.shape).toBeDefined();
+        expected += n;
+      }
+    }
+
+    expect(pebbles).toBeGreaterThan(0);
+    expect(splinters).toBeGreaterThan(0);
+    expect(triangles(createPiles(ARENA_LAYOUT))).toBe(expected);
+  }, 30000);
+
+  it("leaves a running generator's piles exactly as they were", () => {
+    const group = createPiles(ARENA_LAYOUT);
+    let checked = 0;
+
+    for (const pile of ARENA_LAYOUT.piles.filter((p) => p.animated)) {
+      const own = group.getObjectByName(`anim:${pile.id}`);
+
+      expect(own, pile.id).toBeDefined();
+
+      const full = pile.elements.reduce((n, e) => n + TRIANGLES[e.shape], 0);
+
+      expect(triangles(own as THREE.Object3D)).toBe(full);
+      checked++;
+    }
+
+    expect(checked).toBeGreaterThan(0);
+  }, 30000);
+
+  it("settles a tiny rock on the full rock, not the coarse one it is drawn as", () => {
+    const pebble = ARENA_LAYOUT.piles
+      .flatMap((p) => p.elements)
+      .find((e) => e.shape === "rock" && tiny(e)) as PileElement;
+
+    expect(pebble).toBeDefined();
+
+    // The same rock (same cut, from the same place) a metre across.
+    const big = { ...pebble, sx: 1, sy: 1, sz: 1 };
+    const small = meshVertices(pebble) as THREE.Vector3[];
+    const full = meshVertices(big) as THREE.Vector3[];
+
+    expect(small.length).toBe(full.length);
+    // Every corner of the full rock's 320 faces (a coarse one has 80).
+    expect(small.length).toBe(TRIANGLES.rock * 3);
+  });
 });
