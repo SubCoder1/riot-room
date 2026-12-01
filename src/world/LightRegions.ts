@@ -205,6 +205,11 @@ function distanceTo(box: Box, x: number, y: number, z: number): number {
 let dynamicRooms: Box[] = [];
 /** The region each of those boxes belongs to. */
 let dynamicIds: number[] = [];
+/** How many regions there are, and each one's upper level (or -1), once built. */
+let regionCount = 0;
+let regionUpOf: number[] = [];
+/** The tag (decay) each lamp of the layout was given, by its name. */
+let staticDecays = new Map<string, number>();
 
 /**
  * The tag for a light at (x, y, z) that moves (a fire, a blast): the room it is
@@ -333,7 +338,11 @@ export function buildLightRegions(
 
   // For each region: the upper region of the same room (or -1). A lamp hung
   // from the roof (above 8 m) lights both levels of its room, so no edge shows.
-  const upList = rooms.map((_, r) => upper.get(r) ?? -1).join(", ") || "-1";
+  regionUpOf = rooms.map((_, r) => upper.get(r) ?? -1);
+  regionCount = rooms.length;
+  staticDecays = decays;
+
+  const upList = regionUpOf.join(", ") || "-1";
 
   const glsl = /* glsl */ `
     const int LR_ROOMS = ${rooms.length};
@@ -419,19 +428,35 @@ export function buildLightRegions(
 
 const originals: { pars?: string; begin?: string } = {};
 
+/** The regions' shader text (see buildLightRegions), once installed. */
+let regionsGlsl = "";
+
+/**
+ * Each region's lamps, as indexes into three's light arrays (see
+ * syncLightLists), or null until they are known: then every lamp is asked at
+ * every pixel, as before.
+ */
+let lampLists: { glsl: string; point: string; spot: string } | null = null;
+
 /**
  * Writes the regions into the lighting shader chunks every lit material shares.
  * Do it before anything is first drawn (a program is built from the chunks
  * once); doing it again replaces the regions.
  */
 export function installLightRegions(glsl: string): void {
+  regionsGlsl = glsl;
+  writeChunks();
+}
+
+function writeChunks(): void {
   const chunks = THREE.ShaderChunk as unknown as Record<string, string>;
 
   originals.pars ??= chunks.lights_pars_begin;
   originals.begin ??= chunks.lights_fragment_begin;
 
   chunks.lights_pars_begin = `${originals.pars}
-${glsl}`;
+${regionsGlsl}
+${lampLists?.glsl ?? ""}`;
 
   let begin = originals.begin;
   const locate = "vec3 geometryPosition = - vViewPosition;";
@@ -501,5 +526,383 @@ ${glsl}`;
     .split(direct)
     .join(`if ( directLight.visible ) ${direct}`);
 
+  // With the lamp lists known: three's own loops run over the lamps with
+  // shadows only (they come first in its arrays), and the lamps without go
+  // through the lists of this pixel's room and door (see syncLightLists).
+  const pointLoop = "for ( int i = 0; i < NUM_POINT_LIGHTS; i ++ ) {";
+  const spotLoop = "for ( int i = 0; i < NUM_SPOT_LIGHTS; i ++ ) {";
+  const afterPoint = "#if ( NUM_SPOT_LIGHTS > 0 ) && defined( RE_Direct )";
+  const afterSpot = "#if ( NUM_SUN_LIGHTS > 0 ) && defined( RE_Direct )";
+
+  if (
+    lampLists &&
+    begin.includes(pointLoop) &&
+    begin.includes(spotLoop) &&
+    begin.includes(afterPoint) &&
+    begin.includes(afterSpot)
+  ) {
+    begin = begin
+      .replace(pointLoop, "for ( int i = 0; i < NUM_POINT_LIGHT_SHADOWS; i ++ ) {")
+      .replace(spotLoop, "for ( int i = 0; i < NUM_SPOT_LIGHT_SHADOWS; i ++ ) {")
+      .replace(afterPoint, `${lampLists.point}\n${afterPoint}`)
+      .replace(afterSpot, `${lampLists.spot}\n${afterSpot}`);
+  }
+
   chunks.lights_fragment_begin = begin;
+}
+
+/** A lamp's tag as the shader reads it (0 or less: none; 1: outdoors; room + 2). */
+function tagOf(decay: number): number {
+  return Math.floor((decay - 2) / STEP + 0.5);
+}
+
+/** A list of whole numbers as a shader constant (never empty). */
+function intArray(name: string, values: readonly number[]): string {
+  const items = values.length ? values : [0];
+
+  return `const int ${name}[${items.length}] = int[${items.length}](${items.join(", ")});`;
+}
+
+/** Lists per key as one flat array and the offsets of each key's run in it. */
+function flatLists(name: string, lists: readonly number[][]): string {
+  const offsets = [0];
+  const flat: number[] = [];
+
+  for (const list of lists) {
+    flat.push(...list);
+    offsets.push(flat.length);
+  }
+
+  return `${intArray(name, flat)}\n${intArray(`${name}_AT`, offsets)}`;
+}
+
+/** One kind of lamp's lists (indexes into three's array of that kind). */
+interface KindLists {
+  /** The lamps asked at every pixel. */
+  global: number[];
+  /** Per region + 1 (0: outdoors): the lamps that may light a pixel in it. */
+  rooms: number[][];
+  /** Per region: the lamps that may light a pixel at its doors. */
+  doors: number[][];
+  /** The outdoor lamps, for a pixel inside a room at its own door. */
+  outdoors: number[];
+}
+
+/**
+ * The shader code that lights a pixel with one kind of lamp without shadows
+ * (`P`: point, `S`: spot), from its lists: the lamps no region holds (fires,
+ * blasts and the flame in hand), the lamps of the pixel's room (outdoors: the
+ * outdoor lamps), those of the room whose door it is at, and, at its own
+ * room's door, the outdoor lamps. Each lamp is asked exactly what three's own
+ * loop asked of every lamp. Every lamp is read at a fixed place in three's
+ * array, chosen by a switch on the pixel's room: read at a place worked out
+ * while drawing, the array was copied whole for every read.
+ */
+function lampCode(kind: "P" | "S", lists: KindLists): string {
+  const point = kind === "P";
+  const type = point ? "PointLight" : "SpotLight";
+  const array = point ? "pointLights" : "spotLights";
+  const info = point ? "getPointLightInfo" : "getSpotLightInfo";
+  const count = point ? "NUM_POINT_LIGHTS" : "NUM_SPOT_LIGHTS";
+  const shadows = point ? "NUM_POINT_LIGHT_SHADOWS" : "NUM_SPOT_LIGHT_SHADOWS";
+  const lamp = (index: number, onlyIf = ""): string => {
+    const body = /* glsl */ `
+			${info}( lrLamp, geometryPosition, directLight );
+			if ( directLight.visible ) directLight.color *= lrAllow( lrLamp.decay, lrInRoom, lrAtDoor, lrLamp.position );
+			directLight.visible = directLight.visible && directLight.color != vec3( 0.0 );
+			if ( directLight.visible ) RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );`;
+
+    return /* glsl */ `
+			lrLamp = ${array}[ ${index} ];
+			${onlyIf ? `if ( ${onlyIf} ) {${body}\n\t\t\t}` : body}`;
+  };
+  const cases = (
+    on: string,
+    lists: number[][],
+    keyOf: (i: number) => number,
+    onlyIf: (key: number) => string = () => "",
+  ): string => {
+    const filled = lists
+      .map((list, i) => ({ key: keyOf(i), list }))
+      .filter((c) => c.list.length > 0);
+
+    if (filled.length === 0) {
+      return "";
+    }
+
+    return /* glsl */ `
+		switch ( ${on} ) {${filled
+      .map(
+        (c) => `
+			case ${c.key}: {${c.list.map((index) => lamp(index, onlyIf(c.key))).join("")}
+			} break;`,
+      )
+      .join("")}
+			default: break;
+		}`;
+  };
+
+  return /* glsl */ `
+#if ( ${count} > ${shadows} ) && defined( RE_Direct )
+	{
+		${type} lrLamp;
+		${lists.global.map((index) => lamp(index)).join("")}
+		${cases("lrInRoom", lists.rooms, (i) => i - 1)}
+		if ( lrAtDoor >= 0 && lrAtDoor != lrInRoom ) {
+			${cases(
+        "lrAtDoor",
+        lists.doors,
+        (i) => i,
+        // (A roof lamp of that room lighting this, its upper level, was asked
+        // with this room's own lamps.)
+        (door) =>
+          `!( lrInRoom >= 0 && UP_OF[ ${door} ] == lrInRoom && ( ( vec4( lrLamp.position, 1.0 ) - viewMatrix[ 3 ] ) * viewMatrix ).y > 8.0 )`,
+      )}
+		}
+		if ( lrAtDoor >= 0 && lrAtDoor == lrInRoom ) {
+			${lists.outdoors.map((index) => lamp(index)).join("")}
+		}
+	}
+#endif`;
+}
+
+/** The lamps the lists were last made for (see syncLightLists). */
+let listedSignature = "";
+let listsVersion = 0;
+let knownLights: THREE.Light[] | null = null;
+let framesSinceSearch = 0;
+const worldPosition = new THREE.Vector3();
+/**
+ * The untagged lamps listed by their reach (see syncLightLists), and where
+ * each stood when listed; and those that have since moved, which are asked
+ * everywhere from then on (a lamp that moves would otherwise be listed again
+ * every frame).
+ */
+const placedAt = new Map<THREE.Light, THREE.Vector3>();
+const moving = new WeakSet<THREE.Light>();
+
+/** Whether a lamp's light can reach into a box at all (it is nil past `distance`). */
+function reaches(position: THREE.Vector3, range: number, box: Box): boolean {
+  return distanceTo(box, position.x, position.y, position.z) <= range + 0.01;
+}
+
+/** Whether a lamp's whole reach lies inside one room's box (none of it outdoors). */
+function enclosed(position: THREE.Vector3, range: number): boolean {
+  return dynamicRooms.some(
+    (b) =>
+      position.x - range >= b.min[0] &&
+      position.x + range <= b.max[0] &&
+      position.y - range >= b.min[1] &&
+      position.y + range <= b.max[1] &&
+      position.z - range >= b.min[2] &&
+      position.z + range <= b.max[2],
+  );
+}
+
+/** Whether three draws this object: it and everything it hangs from are shown. */
+function shown(object: THREE.Object3D): boolean {
+  for (let o: THREE.Object3D | null = object; o; o = o.parent) {
+    if (!o.visible) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Makes the lamp lists for the lights in `scene` as three will draw them: the
+ * shown point and spot lights in scene order, those with shadows first. Call
+ * it before a frame is drawn (and before shaders are compiled): it costs next
+ * to nothing when nothing changed. If the lights change (one shown, hidden,
+ * added or retagged), the lists are made again; programs already built with
+ * the same counts of lights are rebuilt (their materials get a new define), as
+ * a program with old lists would light with the wrong lamps.
+ */
+export function syncLightLists(scene: THREE.Object3D): void {
+  // (The lamps are found once, and looked for again now and then in case one
+  // was added: the game keeps a fixed set, at no strength when not lit.)
+  if (!knownLights || framesSinceSearch++ >= 120) {
+    framesSinceSearch = 0;
+
+    const found: THREE.Light[] = [];
+
+    scene.traverse((o) => {
+      if ((o as THREE.PointLight).isPointLight || (o as THREE.SpotLight).isSpotLight) {
+        found.push(o as THREE.Light);
+      }
+    });
+    knownLights = found;
+  }
+
+  const lists = { P: [] as THREE.Light[], S: [] as THREE.Light[] };
+
+  for (const light of knownLights) {
+    if (!shown(light)) {
+      continue;
+    }
+
+    lists[(light as THREE.PointLight).isPointLight ? "P" : "S"].push(light);
+  }
+
+  // Three's order: the lights with shadows first, otherwise in scene order.
+  for (const kind of ["P", "S"] as const) {
+    lists[kind] = [
+      ...lists[kind].filter((l) => l.castShadow),
+      ...lists[kind].filter((l) => !l.castShadow),
+    ];
+  }
+
+  // A lamp is listed by its room only if its tag is the one the layout gave
+  // it (a moving light is retagged every frame: it is asked everywhere).
+  const roomOf = (light: THREE.Light): number | null => {
+    const decay = (light as THREE.PointLight).decay;
+    const given = staticDecays.get(light.name);
+
+    if (given === undefined || given !== decay || tagOf(decay) <= 0) {
+      return null;
+    }
+
+    return tagOf(decay) - 2;
+  };
+  // An untagged lamp listed by its reach that has moved is asked everywhere
+  // from now on (so the lists change once, not every frame it moves).
+  for (const [light, at] of placedAt) {
+    if (light.getWorldPosition(worldPosition).distanceTo(at) > 0.01) {
+      moving.add(light);
+      placedAt.delete(light);
+    }
+  }
+
+  const signature = (["P", "S"] as const)
+    .map((kind) =>
+      lists[kind]
+        .map(
+          (l) =>
+            `${l.id}:${l.castShadow ? 1 : 0}:${roomOf(l)}:${moving.has(l) ? 1 : 0}`,
+        )
+        .join(","),
+    )
+    .join("|");
+
+  if (signature === listedSignature) {
+    return;
+  }
+
+  placedAt.clear();
+
+  const glsl: string[] = [];
+  const made: Record<"P" | "S", KindLists> = {
+    P: { global: [], rooms: [], doors: [], outdoors: [] },
+    S: { global: [], rooms: [], doors: [], outdoors: [] },
+  };
+
+  for (const kind of ["P", "S"] as const) {
+    const global: number[] = [];
+    // Per region + 1 (0: outdoors).
+    const rooms: number[][] = Array.from({ length: regionCount + 1 }, () => []);
+    const doors: number[][] = Array.from({ length: Math.max(regionCount, 1) }, () => []);
+    const outdoors: number[] = [];
+
+    lists[kind].forEach((light, index) => {
+      if (light.castShadow) {
+        return;
+      }
+
+      const room = roomOf(light);
+      const range = (light as THREE.PointLight).distance;
+
+      light.getWorldPosition(worldPosition);
+
+      // Any other light that stays put (the Venom lights, the floodlights over
+      // glass), tagged or not: it gives nothing past its distance, so it is
+      // listed for each region its reach gets into, and for outdoors unless
+      // all of its reach is inside one room; its tag is asked at the pixel as
+      // ever. (A light marked `roaming`, which goes wherever a flame or a
+      // blast is, is asked everywhere, as is one that has moved or reaches
+      // without end.)
+      const untagged =
+        room === null &&
+        light.userData.roaming !== true &&
+        !moving.has(light) &&
+        range > 0;
+
+      if (untagged) {
+        placedAt.set(light, worldPosition.clone());
+
+        if (!enclosed(worldPosition, range)) {
+          rooms[0].push(index);
+        }
+
+        for (let region = 0; region < regionCount; region++) {
+          const inside = dynamicRooms.some(
+            (box, b) => dynamicIds[b] === region && reaches(worldPosition, range, box),
+          );
+
+          if (inside) {
+            rooms[region + 1].push(index);
+          }
+        }
+
+        return;
+      }
+
+      // (A lamp hung near the 8 m line of the roof rule is asked everywhere:
+      // which side of it the shader finds it is not for the lists to guess.)
+      if (room === null || room >= regionCount || Math.abs(worldPosition.y - 8) < 0.3) {
+        global.push(index);
+
+        return;
+      }
+
+      if (room < 0) {
+        rooms[0].push(index);
+        outdoors.push(index);
+
+        return;
+      }
+
+      rooms[room + 1].push(index);
+      doors[room].push(index);
+
+      // A roof lamp lights the upper level of its room too.
+      if (worldPosition.y > 8 && regionUpOf[room] >= 0) {
+        rooms[regionUpOf[room] + 1].push(index);
+      }
+    });
+
+    // (The lists as constants too, unused by the code: a check can read them
+    // from a built shader.)
+    glsl.push(
+      flatLists(`LR_${kind}G`, [global]),
+      flatLists(`LR_${kind}R`, rooms),
+      flatLists(`LR_${kind}D`, doors),
+      flatLists(`LR_${kind}O`, [outdoors]),
+    );
+    made[kind] = { global, rooms, doors, outdoors };
+  }
+
+  const rebuilt = listedSignature !== "";
+
+  listedSignature = signature;
+  listsVersion++;
+  lampLists = {
+    glsl: glsl.join("\n"),
+    point: lampCode("P", made.P),
+    spot: lampCode("S", made.S),
+  };
+  writeChunks();
+
+  // Programs already built for these counts of lights hold the old lists:
+  // their materials get a new define, so they are built again.
+  if (rebuilt) {
+    scene.traverse((o) => {
+      const material = (o as THREE.Mesh).material;
+
+      for (const m of Array.isArray(material) ? material : material ? [material] : []) {
+        m.defines = { ...(m.defines ?? {}), LR_LISTS: listsVersion };
+        m.needsUpdate = true;
+      }
+    });
+  }
 }

@@ -12,7 +12,11 @@ import { Renderer } from "../rendering/Renderer";
 import { InputManager } from "../input/InputManager";
 import { Player } from "../player/Player";
 import { Arena } from "../world/Arena";
-import { DYNAMIC_DECAY, dynamicDecayAt } from "../world/LightRegions";
+import {
+  DYNAMIC_DECAY,
+  dynamicDecayAt,
+  syncLightLists,
+} from "../world/LightRegions";
 import { ArenaCollision } from "../world/ArenaCollision";
 import {
   ARMORY,
@@ -870,6 +874,13 @@ export class Game {
       this.accessMarks,
     );
     this.arena.group.add(this.generatorSmoke.group);
+
+    // The lights that go wherever a flame or a blast is: the lamp lists ask
+    // them at every pixel (see syncLightLists).
+    for (const light of [this.flameLight, this.blastLight, ...this.fireLights]) {
+      light.userData.roaming = true;
+    }
+
     this.renderer.scene.add(
       this.flameLight,
       this.blastLight,
@@ -1214,6 +1225,9 @@ export class Game {
     this.updateFireLights();
     this.updateBlastLight(dt);
     this.updateShadowBudget();
+    // (Each room's lamp lists, as three will draw the lights: nothing to do
+    // unless a light was shown, hidden or added.)
+    syncLightLists(this.renderer.scene);
     this.renderer.render();
 
     // ----------------------------------------------------------
@@ -1891,6 +1905,8 @@ export class Game {
     });
 
     this.renderer.camera.updateMatrixWorld(true);
+    // The lamp lists before any shader is built (they are written into them).
+    syncLightLists(scene);
     performance.mark("rr:warmup-compile-start");
     await this.renderer.renderer.compileAsync(scene, this.renderer.camera);
     performance.mark("rr:shaders-compiled");
