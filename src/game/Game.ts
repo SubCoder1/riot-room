@@ -3272,6 +3272,7 @@ export class Game {
   }
 
   private shadowLights: ShadowLight[] | null = null;
+  private readonly shadowLamp = new THREE.Vector3();
 
   /**
    * The map's shadow-casting lamps (a dozen shadow passes of the whole room,
@@ -3319,7 +3320,11 @@ export class Game {
 
       const reach = light.distance * 1.5 + 3;
 
-      const near = light.position.distanceToSquared(eye) <= reach * reach;
+      // Its place in the world: a fire drum's light hangs in the drum's group
+      // (its own position is only its height in the drum).
+      light.getWorldPosition(this.shadowLamp);
+
+      const near = this.shadowLamp.distanceToSquared(eye) <= reach * reach;
 
       // A lamp whose circuit is dead casts nothing: no map to redraw.
       const powered = light.color.r + light.color.g + light.color.b > 0.02;
