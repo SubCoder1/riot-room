@@ -9,6 +9,13 @@ import {
 } from "../vfx/ThrowableMeshes";
 
 import { Renderer } from "../rendering/Renderer";
+import {
+  CULLED_ROOMS,
+  loadVisibilityData,
+  roomCullingWanted,
+} from "../rendering/visibility";
+import { RoomVisibility } from "../rendering/visibility/runtime";
+import { NO_ROOM_CULLING, roomBoxes } from "../rendering/visibility/signature";
 import { InputManager } from "../input/InputManager";
 import { Player } from "../player/Player";
 import { Arena } from "../world/Arena";
@@ -861,6 +868,8 @@ export class Game {
     this.facilityMarkings.group.position.y = CHAMBER_FLOOR;
     this.arena.group.add(this.facilityMarkings.group);
     this.arena.group.add(this.hangingTubes.group);
+    // (The bulbs' glass goes out with its lamp: never hidden by room culling.)
+    this.junkBulbs.group.userData[NO_ROOM_CULLING] = true;
     this.arena.group.add(this.junkBulbs.group);
     this.arena.group.add(this.ventDrips.group);
     this.arena.group.add(this.slabDebris.group);
@@ -959,6 +968,8 @@ export class Game {
 
     report("Compiling shaders", 2);
     await this.warmUp();
+    // (After the warm-up: it shows everything and culls nothing while it runs.)
+    await this.startRoomVisibility();
     performance.mark("rr:ready");
 
     this.lastFrameTime = performance.now();
@@ -1871,6 +1882,43 @@ export class Game {
     this.weaponWheelView.render();
   }
 
+  /** Skips drawing what cannot be seen from inside the NW yard or the Ruins. */
+  private roomVisibility: RoomVisibility | null = null;
+  private disposed = false;
+
+  /**
+   * Starts room culling (see rendering/visibility). The game never depends on
+   * it: with the switch off, or no data, or data that does not match the scene,
+   * everything is drawn.
+   */
+  private async startRoomVisibility(): Promise<void> {
+    if (!roomCullingWanted()) {
+      console.info("[visibility] room culling switched off");
+
+      return;
+    }
+
+    try {
+      const data = await loadVisibilityData();
+
+      if (this.disposed) {
+        return;
+      }
+
+      this.roomVisibility = new RoomVisibility({
+        renderer: this.renderer.renderer,
+        scene: this.renderer.scene,
+        camera: this.renderer.camera,
+        data,
+        rooms: roomBoxes(ARENA_LAYOUT),
+        allowedRooms: CULLED_ROOMS,
+        isInVent: () => this.player.isInVent,
+      });
+    } catch (error) {
+      console.warn("[visibility] room culling is off:", error);
+    }
+  }
+
   private async warmUp(): Promise<void> {
     this.character.prepareHeldItems();
     this.dummy.character.prepareHeldItems();
@@ -2597,6 +2645,8 @@ export class Game {
       // (Turned by where they are, so no two lie the same way.)
       mesh.rotation.set(0, pickup.x * 3.1, 0);
       mesh.name = pickup.id;
+      // (Taken and back again in play: never hidden by room culling.)
+      mesh.userData[NO_ROOM_CULLING] = true;
       this.arena.group.add(mesh);
 
       const marks = Game.pickupMarks(mesh, pickup.y);
@@ -4593,6 +4643,8 @@ export class Game {
   // ============================================================
 
   public dispose(): void {
+    this.disposed = true;
+    this.roomVisibility?.dispose();
     this.armoryView.dispose();
     this.tacticalMap.dispose();
     this.minimap.dispose();

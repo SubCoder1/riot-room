@@ -12,7 +12,12 @@
     "format": "prettier . --write",
     "format:check": "prettier . --check",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "visibility:shadow-test": "node tools/visibility/shadow-test.mjs",
+    "visibility:bake": "node tools/visibility/bake.mjs",
+    "visibility:validate": "node tools/visibility/validate.mjs",
+    "visibility:bench": "node tools/visibility/bench.mjs",
+    "visibility:prod-check": "node tools/visibility/prod-check.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
