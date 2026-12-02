@@ -1,13 +1,15 @@
 import * as THREE from "three";
 
 import {
-  ARENA_HALF,
+  ARENA_MAX_X,
+  ARENA_MIN_X,
+  ARENA_HALF_Z,
   allSolids,
   type ArenaLayout,
   type SpawnPoint,
 } from "./ArenaLayout";
-import { ARENA_ROUTES } from "./ArenaRoutes";
 import { MIN_SPAWN_DISTANCE, SPAWN_CLEARANCE } from "./SpawnSystem";
+import { UI_FONT_FAMILY } from "../fonts";
 
 function labelSprite(text: string, color: string): THREE.Sprite {
   const canvas = document.createElement("canvas");
@@ -21,7 +23,7 @@ function labelSprite(text: string, color: string): THREE.Sprite {
     context.fillStyle = "rgba(0, 0, 0, 0.6)";
     context.fillRect(0, 0, 128, 64);
     context.fillStyle = color;
-    context.font = "bold 40px sans-serif";
+    context.font = `48px ${UI_FONT_FAMILY}`;
     context.textAlign = "center";
     context.textBaseline = "middle";
     context.fillText(text, 64, 34);
@@ -113,62 +115,43 @@ export class ArenaDebug {
       this.group.add(createSpawnPoint(point));
     }
 
-    // Contested resource sites (nothing spawns there yet): a dashed look-alike
-    // ring so they read differently from spawn points.
-    for (const resource of layout.resourceSites) {
-      const ring = new THREE.Mesh(
-        new THREE.RingGeometry(1.4, 1.6, 40),
-        new THREE.MeshBasicMaterial({
-          color: 0x22d3ee,
-          side: THREE.DoubleSide,
-          transparent: true,
-          opacity: 0.85,
-        }),
-      );
+    // Ladders: where a climb starts (ring on the ground) and ends (ring on top).
+    for (const ladder of layout.ladders) {
+      for (const [spot, y, color] of [
+        [ladder.approach, 0.06, 0x22d3ee],
+        [ladder.exit, ladder.topY + 0.06, 0x4ade80],
+      ] as const) {
+        const ring = new THREE.Mesh(
+          new THREE.RingGeometry(0.4, 0.5, 24),
+          new THREE.MeshBasicMaterial({
+            color,
+            side: THREE.DoubleSide,
+            transparent: true,
+            opacity: 0.85,
+          }),
+        );
 
-      ring.rotation.x = -Math.PI / 2;
-      ring.position.set(resource.x, 0.05, resource.z);
-      this.group.add(ring);
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.set(spot.x, y, spot.z);
+        this.group.add(ring);
+      }
 
-      const tag = labelSprite(resource.label, "#67e8f9");
+      const tag = labelSprite(ladder.id.replace("ladder-", "L:"), "#67e8f9");
 
-      tag.position.set(resource.x, 1.6, resource.z);
+      tag.position.set(ladder.x, 1.6, ladder.z);
       this.group.add(tag);
     }
 
-    // The five routes between the north-west and south-east lanes, as lines
-    // through their waypoints (the real path bends around cover).
-    const routeColours = [0xf87171, 0xfb923c, 0xa78bfa, 0xf472b6, 0x4ade80];
-
-    ARENA_ROUTES.forEach((route, index) => {
-      const line = new THREE.Line(
-        new THREE.BufferGeometry().setFromPoints(
-          route.waypoints.map(
-            ([x, z]) => new THREE.Vector3(x, 0.12 + index * 0.03, z),
-          ),
-        ),
-        new THREE.LineBasicMaterial({
-          color: routeColours[index % routeColours.length],
-        }),
-      );
-
-      this.group.add(line);
-
-      const [mx, mz] = route.waypoints[Math.floor(route.waypoints.length / 2)];
-      const tag = labelSprite(route.id, "#ffffff");
-
-      tag.position.set(mx, 0.8, mz);
-      this.group.add(tag);
-    });
-
     // Playable boundary.
-    const h = ARENA_HALF;
+    const x0 = ARENA_MIN_X;
+    const x1 = ARENA_MAX_X;
+    const hz = ARENA_HALF_Z;
     const boundary = new THREE.LineLoop(
       new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(-h, 0.06, -h),
-        new THREE.Vector3(h, 0.06, -h),
-        new THREE.Vector3(h, 0.06, h),
-        new THREE.Vector3(-h, 0.06, h),
+        new THREE.Vector3(x0, 0.06, -hz),
+        new THREE.Vector3(x1, 0.06, -hz),
+        new THREE.Vector3(x1, 0.06, hz),
+        new THREE.Vector3(x0, 0.06, hz),
       ]),
       new THREE.LineBasicMaterial({ color: 0xf87171 }),
     );
@@ -183,6 +166,12 @@ export class ArenaDebug {
       let depth: number;
       let x: number;
       let z: number;
+      const base =
+        solid.kind === "box"
+          ? (solid.base ?? solid.bottom ?? 0)
+          : solid.kind === "cylinder"
+            ? (solid.bottom ?? 0)
+            : 0;
 
       if (solid.kind === "cylinder") {
         width = depth = solid.radius * 2;
@@ -197,16 +186,53 @@ export class ArenaDebug {
 
       const edges = new THREE.LineSegments(
         new THREE.EdgesGeometry(
-          new THREE.BoxGeometry(width, solid.height, depth),
+          new THREE.BoxGeometry(width, solid.height - base, depth),
         ),
         wire,
       );
 
-      edges.position.set(x, solid.height / 2, z);
+      edges.position.set(x, (solid.height + base) / 2, z);
       this.group.add(edges);
     }
 
-    for (const platform of layout.platforms) {
+    // What stops shots and throws but not a body (pipes, beams, equipment):
+    // all of it in one set of orange lines.
+    const shots = layout.shotSolids ?? [];
+
+    if (shots.length > 0) {
+      const points: number[] = [];
+
+      for (const s of shots) {
+        const xs = [s.minX, s.maxX];
+        const ys = [s.bottom ?? 0, s.height];
+        const zs = [s.minZ, s.maxZ];
+
+        // The 12 edges: 4 along each axis.
+        for (const y of ys) {
+          for (const z of zs) points.push(xs[0], y, z, xs[1], y, z);
+          for (const x of xs) points.push(x, y, zs[0], x, y, zs[1]);
+        }
+
+        for (const x of xs) {
+          for (const z of zs) points.push(x, ys[0], z, x, ys[1], z);
+        }
+      }
+
+      const geometry = new THREE.BufferGeometry();
+
+      geometry.setAttribute(
+        "position",
+        new THREE.Float32BufferAttribute(points, 3),
+      );
+      this.group.add(
+        new THREE.LineSegments(
+          geometry,
+          new THREE.LineBasicMaterial({ color: 0xfb923c }),
+        ),
+      );
+    }
+
+    for (const platform of layout.platforms.filter((p) => p.role !== "ledge")) {
       const tag = labelSprite(`+${platform.height.toFixed(1)}m`, "#7dd3fc");
 
       tag.position.set(

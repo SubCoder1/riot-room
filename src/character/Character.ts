@@ -3,8 +3,14 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
 import { CharacterModel } from "./CharacterModel";
 import { CharacterAnimator } from "./CharacterAnimator";
-import { limitArmReach, type ClearFraction } from "./ArmReach";
+import { limitArmReach, type ArmPose, type ClearFraction } from "./ArmReach";
 import { CHARACTER_ASSET_PATH } from "./CharacterConfig";
+import { ChainPullRig, type ChainPullShape } from "./ChainPullPose";
+import { ClimbRig } from "./ClimbPose";
+import { VaultRig, type VaultShape } from "./VaultPose";
+import { VentRig, type VentMoveShape } from "./VentPose";
+import { ThrowArm } from "./ThrowArm";
+import type { HeldKind, ThrowPose } from "../inventory/ThrowStance";
 
 export type CharacterMovementState =
   | "idle"
@@ -24,6 +30,15 @@ export type CharacterMovementState =
   | "runPunch"
   | "flyLand"
   | "block";
+
+/** How far (degrees) up or down the body tilts toward the crosshair while punching. */
+const PUNCH_AIM_LIMIT_DEGREES = 40;
+
+/** First person: the most the look's pitch tips the neck and head (radians). */
+const FIRST_PERSON_HEAD_PITCH = 0.2;
+
+/** First person: the torso of the shirt shows from this far ahead of the eye (m). */
+const EYE_CLIP_AHEAD = 0.12;
 
 export class Character {
   public readonly group: THREE.Group;
@@ -97,6 +112,7 @@ export class Character {
   private headRestInGroup: THREE.Quaternion | null = null;
   private readonly aimSaved = new Map<THREE.Object3D, THREE.Quaternion>();
   private aimBones: Record<string, THREE.Object3D | null> | null = null;
+  private readonly pitchQuat = new THREE.Quaternion();
   private lastPunchLeft = false;
   private reachHand: "left" | "right" = "right";
   private reachAmount = 0;
@@ -266,6 +282,13 @@ export class Character {
      */
     this.restoreAimBones();
 
+    // Safety net: nothing that shrinks the arms (a ladder, a vent) is active,
+    // so they are full size. (A shrink left over from an earlier pose would
+    // make every punch and throw look short.)
+    if (this.armsFade >= 1 && !this.ventArmsScaled) {
+      this.scaleArms(1);
+    }
+
     /**
      * Existing CharacterAnimator.
      */
@@ -285,7 +308,21 @@ export class Character {
 
     this.applyPunchReach();
 
-    this.limitArmsToWorld();
+    this.applyThrowPose();
+
+    this.applyClimbPose(dt);
+    this.applyChainPull(dt);
+    this.applyVentMove(dt);
+    this.applyVentArms();
+    if (this.legsHidden) {
+      for (const name of ["LeftUpLeg", "RightUpLeg"]) {
+        this.group.getObjectByName(name)?.scale.setScalar(0.001);
+      }
+    }
+
+    this.applyVaultPose(dt);
+
+    this.limitArmsToWorld(dt);
 
     /**
      * Select animation.
@@ -379,6 +416,7 @@ export class Character {
    */
 
   public dispose(): void {
+    this.throwArmInstance?.dispose();
     this.idleAction = null;
     this.walkAction = null;
     this.walkBackwardsAction = null;
@@ -423,6 +461,27 @@ export class Character {
    * ============================================================
    */
 
+  /**
+   * Starts every animation file downloading at once. They are then read one
+   * after another (below) from Three's file cache, instead of each waiting for
+   * the one before it to arrive: on a slow or distant connection that serial
+   * chain is nearly 20 round trips.
+   */
+  private async prefetchAnimations(): Promise<void> {
+    const paths = Object.entries(this)
+      .filter(
+        ([name, value]) =>
+          name.endsWith("AnimationPath") && typeof value === "string",
+      )
+      .map(([, value]) => value as string);
+    const loader = new THREE.FileLoader().setResponseType("arraybuffer");
+
+    THREE.Cache.enabled = true;
+    await Promise.all(
+      paths.map((path) => loader.loadAsync(path).catch(() => undefined)),
+    );
+  }
+
   private async loadAnimations(): Promise<void> {
     const targetMesh = this.findTargetMesh();
 
@@ -431,6 +490,8 @@ export class Character {
 
       return;
     }
+
+    await this.prefetchAnimations();
 
     /**
      * All animation GLBs were authored from
@@ -1683,11 +1744,14 @@ export class Character {
       return;
     }
 
-    const down = this.aimAirborne ? -25 : -70;
+    // The body only tilts a level up or down toward the crosshair (40 degrees):
+    // beyond that the camera, which sits at the head, would end up inside the
+    // chest and arms, and a punch never needs the hand raised or dropped that far.
+    const down = this.aimAirborne ? -25 : -PUNCH_AIM_LIMIT_DEGREES;
     const pitch = THREE.MathUtils.clamp(
       this.aimPitch,
       THREE.MathUtils.degToRad(down),
-      THREE.MathUtils.degToRad(70),
+      THREE.MathUtils.degToRad(PUNCH_AIM_LIMIT_DEGREES),
     );
 
     this.group.updateMatrixWorld(true);
@@ -1734,13 +1798,19 @@ export class Character {
     // person, completely while aiming/punching, and completely in first person
     // so the arms stay in front of the camera.
     if (Math.abs(this.bodyYawOffset) > 1e-3) {
-      const spineShare = this.upperBodyFollowsLook ? 1 : 0.45 + 0.55 * m;
+      // On a ladder the torso stays facing it: only the neck and head turn.
+      const spineShare = this.climbing
+        ? 0
+        : this.upperBodyFollowsLook
+          ? 1
+          : 0.45 + 0.55 * m;
 
       const counter: Array<[string, number]> = [
         ["Spine", 0.3 * spineShare],
         ["Spine1", 0.35 * spineShare],
         ["Spine2", 0.35 * spineShare],
         ["Neck", 0.4 * (1 - spineShare)],
+        ["Head", this.climbing ? 0.6 : 0],
       ];
 
       for (const [name, share] of counter) {
@@ -1791,9 +1861,22 @@ export class Character {
       bone.parent.getWorldQuaternion(parentQuat);
       bone.getWorldQuaternion(worldQuat);
 
+      // In first person the eye sits at the face, which the camera frames
+      // from the head's own pitch (limited to 0.3 rad: see Game.limitHeadPitch).
+      // Tipping the neck and head right back with a steep look swings the
+      // collar of the shirt up the side of the view; they follow the look only
+      // as far as the camera's frame does.
+      const lookPitch =
+        this.upperBodyFollowsLook && (name === "Neck" || name === "Head")
+          ? THREE.MathUtils.clamp(
+              pitch,
+              -FIRST_PERSON_HEAD_PITCH,
+              FIRST_PERSON_HEAD_PITCH,
+            )
+          : pitch;
       const delta = new THREE.Quaternion().setFromAxisAngle(
         axis,
-        pitch * weight,
+        lookPitch * weight,
       );
 
       bone.quaternion.copy(
@@ -1915,7 +1998,13 @@ export class Character {
    * After every other arm adjustment: if an arm (or a punch) would end up
    * inside cover or a wall, shorten it so the fist stops at the surface.
    */
-  private limitArmsToWorld(): void {
+  /** Per arm: how much of the wall limit is applied now (eased, so it never pops), and the pose it was. */
+  private readonly armLimit = {
+    Left: { weight: 0, pose: null as ArmPose | null },
+    Right: { weight: 0, pose: null as ArmPose | null },
+  };
+
+  private limitArmsToWorld(dt: number): void {
     if (!this.armProbe) {
       return;
     }
@@ -1936,11 +2025,37 @@ export class Character {
       const shoulder = upper.getWorldPosition(new THREE.Vector3());
       const elbow = fore.getWorldPosition(new THREE.Vector3());
       const wrist = hand.getWorldPosition(new THREE.Vector3());
-      const pose = limitArmReach(shoulder, elbow, wrist, probe);
+      const raw = limitArmReach(
+        shoulder,
+        elbow,
+        wrist,
+        probe,
+        side === "Right" && this.throwArm.isHolding ? 0.08 : 0,
+      );
+      const state = this.armLimit[side as "Left" | "Right"];
 
-      if (!pose) {
+      // Eased in and out: stepping up to a wall draws the hand back smoothly,
+      // and stepping away lets it come forward again, with no jump.
+      if (raw) {
+        state.pose = raw;
+      }
+
+      state.weight +=
+        ((raw ? 1 : 0) - state.weight) *
+        (1 - Math.exp(-14 * Math.min(dt, 0.05)));
+
+      const target = state.pose;
+
+      if (!target || state.weight < 0.01) {
+        state.weight = target ? state.weight : 0;
+
         continue;
       }
+
+      const pose: ArmPose = {
+        elbow: elbow.clone().lerp(target.elbow, state.weight),
+        wrist: wrist.clone().lerp(target.wrist, state.weight),
+      };
 
       // Swing the upper arm to the new elbow, then the forearm to the new wrist.
       this.rotateBoneBetween(
@@ -1992,6 +2107,595 @@ export class Character {
 
   /** Camera position in first person, so punches are aimed from the real eye. */
   public aimEye: THREE.Vector3 | null = null;
+
+  // ------------------------------------------------------------
+  // Throwable in hand (the right hand's pocket / ready / aim / throw pose)
+  // ------------------------------------------------------------
+
+  private throwArmInstance: ThrowArm | null = null;
+
+  private get throwArm(): ThrowArm {
+    this.throwArmInstance ??= new ThrowArm(this.group, (bone, from, to) =>
+      this.rotateBoneBetween(bone, from, to),
+    );
+
+    return this.throwArmInstance;
+  }
+  /** Builds the held throwables ahead of their first use (see ThrowArm.prepare). */
+  public prepareHeldItems(): void {
+    if (this.isLoaded) {
+      this.throwArm.prepare();
+      this.prepareCollarClip();
+    }
+  }
+
+  /**
+   * Runs the chain-hauling pose once and lets go again, so the first real pull
+   * does not have to build its rig, compile its code and size its arms then.
+   * (Done while the loading screen is up: the game has not drawn it yet.)
+   */
+  public warmChainPull(): void {
+    if (!this.isLoaded) {
+      return;
+    }
+
+    this.setChainPull({ travel: 0 });
+    this.applyChainPull(1);
+    this.setChainPull(null);
+    this.applyChainPull(1);
+  }
+
+  /** The cut across the view, as (normal, constant): see `clipBodyBehindEye`. */
+  private readonly collarPlane = new THREE.Vector4(0, 1, 0, 1e6);
+  private collarReady = false;
+
+  /**
+   * The shirt hangs from the neck, so with the camera at the face its collar
+   * and chest swing into the corner of the view when looking up. The shirt
+   * gets a material of its own (the clones of the model share one) that skips
+   * the pixels of the torso part of the shirt (those weighted to the spine,
+   * neck and head bones, never the sleeves) lying behind a plane across the
+   * view. It is set open here so the shader is built in the warm-up and nothing
+   * is cut until `clipBodyBehindEye` is called.
+   */
+  private prepareCollarClip(): void {
+    if (this.collarReady) {
+      return;
+    }
+
+    const plane = this.collarPlane;
+
+    this.group.traverse((object) => {
+      const mesh = object as THREE.SkinnedMesh;
+
+      if (
+        !mesh.isSkinnedMesh ||
+        mesh.name !== "attach-top-mesh" ||
+        Array.isArray(mesh.material)
+      ) {
+        return;
+      }
+
+      const geometry = mesh.geometry;
+
+      // Per vertex: how much of it follows the torso bones (made once).
+      if (!geometry.getAttribute("aTorso")) {
+        const torso = new Set(
+          mesh.skeleton.bones
+            .map((bone, k) => [bone.name, k] as const)
+            .filter(([name]) =>
+              ["Spine", "Spine1", "Spine2", "Neck", "Head"].includes(name),
+            )
+            .map(([, k]) => k),
+        );
+        const indices = geometry.getAttribute("skinIndex");
+        const weights = geometry.getAttribute("skinWeight");
+        const share = new Float32Array(indices.count);
+
+        for (let v = 0; v < indices.count; v++) {
+          for (let c = 0; c < 4; c++) {
+            if (torso.has(indices.getComponent(v, c))) {
+              share[v] += weights.getComponent(v, c);
+            }
+          }
+        }
+
+        geometry.setAttribute("aTorso", new THREE.BufferAttribute(share, 1));
+      }
+
+      const material = mesh.material.clone();
+
+      material.onBeforeCompile = (shader) => {
+        shader.uniforms.uEyePlane = { value: plane };
+        shader.vertexShader = shader.vertexShader
+          .replace(
+            "#include <common>",
+            "#include <common>\nattribute float aTorso;\nvarying float vTorso;\nvarying vec3 vTorsoWorld;",
+          )
+          .replace(
+            "#include <project_vertex>",
+            "#include <project_vertex>\nvTorso = aTorso;\nvTorsoWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;",
+          );
+        shader.fragmentShader = shader.fragmentShader
+          .replace(
+            "#include <common>",
+            "#include <common>\nuniform vec4 uEyePlane;\nvarying float vTorso;\nvarying vec3 vTorsoWorld;",
+          )
+          .replace(
+            "#include <clipping_planes_fragment>",
+            "#include <clipping_planes_fragment>\nif (vTorso > 0.5 && dot(uEyePlane.xyz, vTorsoWorld) + uEyePlane.w < 0.0) discard;",
+          );
+      };
+      material.customProgramCacheKey = () => "torso-clip";
+      mesh.material = material;
+    });
+    this.collarReady = true;
+  }
+
+  /**
+   * First person: the torso part of the shirt is cut away from just ahead of
+   * the eye back, so none of the collar or chest is seen; the sleeves out in
+   * front are whole. `eye` is the camera, `yaw` the look direction's heading.
+   * Null puts it back.
+   */
+  public clipBodyBehindEye(eye: THREE.Vector3 | null, yaw: number): void {
+    if (!eye) {
+      this.collarPlane.set(0, 1, 0, 1e6);
+
+      return;
+    }
+
+    const nx = -Math.sin(yaw);
+    const nz = -Math.cos(yaw);
+
+    this.collarPlane.set(
+      nx,
+      0,
+      nz,
+      -(nx * eye.x + nz * eye.z) - EYE_CLIP_AHEAD,
+    );
+  }
+
+  private throwPose: ThrowPose | null = null;
+  private readonly throwForward = new THREE.Vector3();
+  private readonly throwAim = new THREE.Vector3();
+
+  /**
+   * Sets the throwing pose for this frame (null = none) and which throwable
+   * is shown in the hand. Works for any character, so other players can show the
+   * same pose from what they report.
+   */
+  public setThrowable(
+    pose: ThrowPose | null,
+    held: HeldKind | null,
+    lit = false,
+    lighting = false,
+    pinPull = 0,
+  ): void {
+    this.throwPose = pose;
+    this.throwArm.setHeld(held, lit, lighting, pinPull);
+  }
+
+  /** Where the held lit Molotov's flame is (for its light). False if none is lit. */
+  public getHeldFlame(out: THREE.Vector3): boolean {
+    return this.throwArm.getHeldFlame(out);
+  }
+
+  /** Where a thrown item leaves the hand. False if the model is not ready. */
+  public getThrowReleasePoint(out: THREE.Vector3): boolean {
+    return this.throwArm.getReleasePoint(out);
+  }
+
+  // ------------------------------------------------------------
+  // Climbing a ladder (hands on the rails, feet on the rungs)
+  // ------------------------------------------------------------
+
+  private climbRigInstance: ClimbRig | null = null;
+  private climbing = false;
+  private climbMix = 0;
+  private climbed = 0;
+  private climbReach = { topHand: Infinity, bottomFoot: -Infinity };
+  private readonly climbForward = new THREE.Vector3();
+
+  /**
+   * Whether the character is on a ladder, and how high it has climbed (the
+   * pose follows the height, so it stops with the climber and runs backward
+   * going down). Other players can show it from what they report.
+   */
+  public setClimb(
+    active: boolean,
+    climbedHeight: number,
+    reach: { topHand: number; bottomFoot: number } = {
+      topHand: Infinity,
+      bottomFoot: -Infinity,
+    },
+  ): void {
+    this.climbReach = reach;
+    this.climbing = active;
+    this.climbed = climbedHeight;
+  }
+
+  // ------------------------------------------------------------
+  // Hauling the armory's hand chain (both hands, hand over hand)
+  // ------------------------------------------------------------
+
+  private chainPullRigInstance: ChainPullRig | null = null;
+  private chainPullShape: ChainPullShape | null = null;
+  private chainPullMix = 0;
+  private readonly chainPullForward = new THREE.Vector3();
+
+  /**
+   * Whether the character is hauling the chain, and how far it has been drawn
+   * (null when not). The hands follow the chain's own travel, so they move
+   * only as it does; letting go (null) brings the arms back to normal.
+   */
+  public setChainPull(shape: ChainPullShape | null): void {
+    this.chainPullShape = shape;
+  }
+
+  private applyChainPull(dt: number): void {
+    // Full-size arms for the solve (as for the ladder); they shrink again below
+    // if the head is turned away from the chain.
+    if (this.armsFade < 1) {
+      this.scaleArms(1);
+      this.armsFade = 1;
+    }
+
+    const target = this.chainPullShape ? 1 : 0;
+    // Quick to take hold, a touch quicker to let go.
+    const rate = target > this.chainPullMix ? 0.18 : 0.12;
+
+    this.chainPullMix +=
+      Math.sign(target - this.chainPullMix) *
+      Math.min(dt / rate, Math.abs(target - this.chainPullMix));
+
+    if (this.chainPullMix < 0.002) {
+      return;
+    }
+
+    this.chainPullRigInstance ??= new ChainPullRig(
+      this.group,
+      (bone, from, to) => this.rotateBoneBetween(bone, from, to),
+    );
+
+    // The way the body faces (flat), toward the chain.
+    this.group.getWorldQuaternion(this.pitchQuat);
+    this.chainPullForward.set(0, 0, 1).applyQuaternion(this.pitchQuat);
+    this.chainPullForward.y = 0;
+    this.chainPullForward.normalize();
+
+    // Letting go: the hands stay where the chain left them as they fade out.
+    this.chainPullLast = this.chainPullShape ?? this.chainPullLast;
+    this.chainPullRigInstance.applyPull(
+      this.chainPullMix,
+      this.chainPullForward,
+      this.chainPullLast ?? { travel: 0 },
+    );
+
+    // In first person the camera sits among the shoulders, so with the head
+    // turned away from the chain it would look through the arms from inside.
+    // They shrink away as the head turns (the hands are out of view by then),
+    // as on a ladder, and come back as it turns back.
+    if (this.upperBodyFollowsLook) {
+      const wanted = THREE.MathUtils.clamp(
+        1 - (Math.abs(this.bodyYawOffset) - 0.25) / 0.2,
+        0,
+        1,
+      );
+
+      if (wanted < 1) {
+        this.armsFade = wanted;
+        this.scaleArms(Math.max(wanted, 0.001));
+      }
+    }
+  }
+
+  private chainPullLast: ChainPullShape | null = null;
+
+  // ------------------------------------------------------------
+  // Vaulting over a railing or a box
+  // ------------------------------------------------------------
+
+  private vaultRigInstance: VaultRig | null = null;
+  private vaultShape: VaultShape | null = null;
+  private vaultMix = 0;
+  private readonly vaultForward = new THREE.Vector3();
+
+  /** Whether the character is vaulting, and how far through it is (null when not). */
+  public setVault(shape: VaultShape | null): void {
+    this.vaultShape = shape;
+  }
+
+  private applyVaultPose(dt: number): void {
+    const target = this.vaultShape ? 1 : 0;
+
+    this.vaultMix +=
+      Math.sign(target - this.vaultMix) *
+      Math.min(dt / 0.08, Math.abs(target - this.vaultMix));
+
+    if (this.vaultMix < 0.002 || !this.vaultShape) {
+      return;
+    }
+
+    this.vaultRigInstance ??= new VaultRig(this.group, (bone, from, to) =>
+      this.rotateBoneBetween(bone, from, to),
+    );
+
+    this.group.getWorldQuaternion(this.pitchQuat);
+    this.vaultForward.set(0, 0, 1).applyQuaternion(this.pitchQuat);
+    this.vaultForward.y = 0;
+    this.vaultForward.normalize();
+
+    this.vaultRigInstance.applyVault(
+      this.vaultMix,
+      this.vaultForward,
+      this.vaultShape,
+    );
+  }
+
+  private armsFade = 1;
+
+  private ventRigInstance: VentRig | null = null;
+  private ventMoveShape: VentMoveShape | null = null;
+  private ventMoveMix = 0;
+  private readonly ventForward = new THREE.Vector3();
+
+  /** The climb in or out through a grating (null when not doing one). */
+  public setVentMove(shape: VentMoveShape | null): void {
+    this.ventMoveShape = shape;
+  }
+
+  private applyVentMove(dt: number): void {
+    const target = this.ventMoveShape ? 1 : 0;
+
+    this.ventMoveMix +=
+      Math.sign(target - this.ventMoveMix) *
+      Math.min(dt / 0.05, Math.abs(target - this.ventMoveMix));
+
+    if (this.ventMoveMix < 0.002 || !this.ventMoveShape) {
+      return;
+    }
+
+    this.ventRigInstance ??= new VentRig(this.group, (bone, from, to) =>
+      this.rotateBoneBetween(bone, from, to),
+    );
+
+    // The way the body faces (flat).
+    this.group.getWorldQuaternion(this.pitchQuat);
+    this.ventForward.set(0, 0, 1).applyQuaternion(this.pitchQuat);
+    this.ventForward.y = 0;
+    this.ventForward.normalize();
+
+    this.ventRigInstance.applyVent(
+      this.ventMoveMix,
+      this.ventForward,
+      this.ventMoveShape,
+    );
+  }
+
+  private ventArmFade = 1;
+  private ventArmsScaled = false;
+
+  /**
+   * In a vent the hands would poke through the tunnel walls and ceiling, so in
+   * first person they draw in toward the body (0 = hidden, 1 = normal) as a wall
+   * comes within reach.
+   */
+  public setVentArmFade(fade: number): void {
+    this.ventArmFade = THREE.MathUtils.clamp(fade, 0, 1);
+  }
+
+  private legsHidden = false;
+
+  /**
+   * In first person in a vent the crouched legs would fill the view when you
+   * look down (the camera is right above them): they are drawn at no size there.
+   */
+  public setLegsHidden(hidden: boolean): void {
+    if (hidden === this.legsHidden) {
+      return;
+    }
+
+    this.legsHidden = hidden;
+
+    for (const name of ["LeftUpLeg", "RightUpLeg"]) {
+      this.group.getObjectByName(name)?.scale.setScalar(hidden ? 0.001 : 1);
+    }
+  }
+
+  private bodyCastsShadow = true;
+
+  /**
+   * Whether the body throws a shadow. Crawling a vent in first person, the
+   * lamp above the grate threw your own shadow down the floor ahead of you,
+   * and it jittered with the crawl: it is left off there.
+   */
+  public setCastsShadow(casts: boolean): void {
+    if (casts === this.bodyCastsShadow) {
+      return;
+    }
+
+    this.bodyCastsShadow = casts;
+    this.group.traverse((child) => {
+      if (child instanceof THREE.Mesh) {
+        child.castShadow = casts;
+      }
+    });
+  }
+
+  private applyVentArms(): void {
+    if (!this.upperBodyFollowsLook || this.ventArmFade >= 0.999) {
+      if (this.ventArmsScaled) {
+        this.scaleArms(1);
+        this.ventArmsScaled = false;
+      }
+
+      return;
+    }
+
+    this.scaleArms(Math.max(this.ventArmFade, 0.001));
+    this.ventArmsScaled = true;
+  }
+
+  private scaleArms(scale: number): void {
+    for (const name of ["LeftArm", "RightArm"]) {
+      this.group.getObjectByName(name)?.scale.setScalar(scale);
+    }
+  }
+
+  private applyClimbPose(dt: number): void {
+    const target = this.climbing ? 1 : 0;
+    const step = dt / 0.15;
+
+    this.climbMix +=
+      Math.sign(target - this.climbMix) *
+      Math.min(step, Math.abs(target - this.climbMix));
+
+    // Full-size arms for the solve below; they shrink again at the end.
+    if (this.armsFade < 1) {
+      this.scaleArms(1);
+      this.armsFade = 1;
+    }
+
+    if (this.climbMix < 0.002) {
+      return;
+    }
+
+    this.climbRigInstance ??= new ClimbRig(this.group, (bone, from, to) =>
+      this.rotateBoneBetween(bone, from, to),
+    );
+
+    // The way the body faces (flat), toward the ladder.
+    this.group.getWorldQuaternion(this.pitchQuat);
+    // The body faces the ladder whatever way the head is turned.
+    this.climbForward.set(0, 0, 1).applyQuaternion(this.pitchQuat);
+    this.climbForward.y = 0;
+    this.climbForward.normalize();
+
+    this.climbRigInstance.apply(
+      this.climbMix,
+      this.climbForward,
+      this.climbed,
+      this.climbReach,
+    );
+
+    // In first person the camera sits among the shoulders, so with the head
+    // turned on a ladder it would look through the arms from inside. They
+    // shrink away as the head turns (the hands are out of view by then).
+    if (this.upperBodyFollowsLook) {
+      const wanted = THREE.MathUtils.clamp(
+        1 - (Math.abs(this.bodyYawOffset) - 0.3) / 0.35,
+        0,
+        1,
+      );
+
+      if (wanted < 1) {
+        this.armsFade = wanted;
+        this.scaleArms(Math.max(wanted, 0.001));
+      }
+    }
+  }
+
+  private applyThrowPose(): void {
+    let pose = this.throwPose;
+
+    if (!pose || pose.weight < 0.002) {
+      return;
+    }
+
+    // The striking arm belongs to the punch while it reaches: the throw pose
+    // gives way as the arm straightens (never a half-folded fist).
+    if (this.reachAmount > 0.001) {
+      const give = 1 - this.reachAmount;
+
+      if (give < 0.002) {
+        return;
+      }
+
+      pose = { ...pose, weight: pose.weight * give };
+    }
+
+    // The way the player looks (flat), and the crosshair direction.
+    this.group.getWorldQuaternion(this.pitchQuat);
+    this.throwForward
+      .set(0, 0, 1)
+      .applyQuaternion(this.pitchQuat)
+      .applyAxisAngle(new THREE.Vector3(0, 1, 0), -this.bodyYawOffset);
+    this.throwForward.y = 0;
+    this.throwForward.normalize();
+
+    const pitch = THREE.MathUtils.clamp(this.aimPitch, -1.2, 1.2);
+
+    this.throwAim
+      .copy(this.throwForward)
+      .multiplyScalar(Math.cos(pitch))
+      .add(new THREE.Vector3(0, Math.sin(pitch), 0));
+
+    this.throwArm.firstPerson = this.upperBodyFollowsLook;
+    this.swingBodyForThrow(pose, this.throwForward);
+
+    this.throwArm.apply(pose, this.throwForward, this.throwAim);
+  }
+
+  /**
+   * Puts the body into the throw: the torso holds still while aiming, turns
+   * back toward the throwing side in the wind-up, then whips through and leans
+   * into the release. The
+   * head turns back the same amount, so the view (and the crosshair) stays put.
+   */
+  private swingBodyForThrow(pose: ThrowPose, forward: THREE.Vector3): void {
+    const weight = pose.weight;
+    // + = turn left (the side of the free arm), - = turn right (toward the throwing arm).
+    // The body holds still while aiming (no twist, no lean): it only swings
+    // for the wind-up and the throw itself.
+    const twist = weight * (pose.windup * -1.0 + pose.release * 0.9);
+    // + = lean back, - = lean forward.
+    const lean = weight * (pose.windup * 0.22 - pose.release * 0.42);
+
+    if (Math.abs(twist) < 1e-3 && Math.abs(lean) < 1e-3) {
+      return;
+    }
+
+    const up = new THREE.Vector3(0, 1, 0);
+    const right = new THREE.Vector3().crossVectors(forward, up).normalize();
+    const spine = ["Spine", "Spine1", "Spine2"].map((name) =>
+      this.group.getObjectByName(name),
+    );
+    const head = this.group.getObjectByName("Head");
+
+    if (spine.some((bone) => !bone) || !head) {
+      return;
+    }
+
+    for (const bone of spine) {
+      this.rotateAboutWorldAxis(bone as THREE.Object3D, up, twist / 3);
+      this.rotateAboutWorldAxis(bone as THREE.Object3D, right, lean / 3);
+    }
+
+    // Keep looking where the player looks.
+    this.rotateAboutWorldAxis(head, right, -lean);
+    this.rotateAboutWorldAxis(head, up, -twist);
+  }
+
+  /** Rotates a bone by `angle` about a world-space axis (undone next frame). */
+  private rotateAboutWorldAxis(
+    bone: THREE.Object3D,
+    axis: THREE.Vector3,
+    angle: number,
+  ): void {
+    const delta = new THREE.Quaternion().setFromAxisAngle(axis, angle);
+    const parentQuat = new THREE.Quaternion();
+    const worldQuat = new THREE.Quaternion();
+
+    this.saveForRestore(bone);
+    bone.updateWorldMatrix(true, false);
+    bone.parent?.getWorldQuaternion(parentQuat);
+    bone.getWorldQuaternion(worldQuat);
+    bone.quaternion.copy(
+      parentQuat.invert().multiply(delta.multiply(worldQuat)),
+    );
+    bone.updateMatrixWorld(true);
+  }
 
   public setPunchReach(hand: "left" | "right", amount: number): void {
     this.reachHand = hand;

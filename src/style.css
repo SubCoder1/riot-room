@@ -1,3 +1,8 @@
+:root {
+  /* The one font for all text; see src/fonts.ts. */
+  --font-ui: "Bebas Neue", Impact, "Arial Narrow", sans-serif;
+}
+
 html,
 body,
 #app {
@@ -9,7 +14,7 @@ body,
 body {
   overflow: hidden;
   background: #090d15;
-  font-family: Inter, "Segoe UI", sans-serif;
+  font-family: var(--font-ui);
 }
 
 #app {
@@ -41,3 +46,777 @@ canvas {
   background: rgba(255, 255, 255, 0.95);
   box-shadow: 0 0 6px rgba(255, 255, 255, 0.4);
 }
+
+/* The hints ("PRESS E TO CLIMB"): the key is picked out in amber. */
+.climb-prompt {
+  position: fixed;
+  left: 50%;
+  top: 66%;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.72);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.1);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  color: #f8fafc;
+  font-size: 18px;
+  pointer-events: none;
+  z-index: 10;
+  visibility: hidden;
+  letter-spacing: 0.06em;
+}
+
+.climb-prompt b {
+  color: #ffc83d;
+  font-weight: 400;
+  font-size: 1.15em;
+}
+
+/* The bar under the prompt that fills while a container is searched. */
+.search-progress {
+  position: fixed;
+  left: 50%;
+  top: calc(66% + 44px);
+  width: 180px;
+  height: 4px;
+  transform: translateX(-50%);
+  border-radius: 2px;
+  background: rgba(0, 0, 0, 0.6);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 10;
+  visibility: hidden;
+}
+
+.search-progress span {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: #ffc83d;
+  transform-origin: left center;
+  transform: scaleX(0);
+}
+
+/* ------------------------------------------------------------------
+   Hit feedback: damage numbers and the BLOCKED tag, placed from the enemy's
+   head every frame (see src/ui/HitFeedback.ts). Nothing here shows anyone's
+   health: that is only in the player's own HUD (.player-health).
+   ------------------------------------------------------------------ */
+
+.hit-feedback-layer {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  z-index: 9;
+  font-family: var(--font-ui);
+}
+
+.hit-tag {
+  position: absolute;
+  left: 0;
+  top: 0;
+  white-space: nowrap;
+  will-change: transform;
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: 0.22em;
+  color: #bae6fd;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+}
+
+/* A damage number: placed, scaled and faded by script each frame.
+   Colour follows the attack's weight (light = yellow, heavy = red); size
+   follows the kind of hit. */
+.hit-number {
+  position: absolute;
+  left: 0;
+  top: 0;
+  font-weight: 400;
+  font-size: 64px;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  color: #ffd91a;
+  /* Plain colour, no outline or glow; a faint shadow keeps it readable. */
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.45);
+  white-space: nowrap;
+  will-change: transform, opacity;
+}
+
+.hit-number[data-weight="heavy"] {
+  color: #ff2d2d;
+}
+
+.hit-number[data-kind="heavy"] {
+  font-size: 80px;
+}
+
+.hit-number[data-kind="flying"] {
+  font-size: 74px;
+}
+
+/* A killing blow is the biggest and always red. */
+.hit-number[data-kind="ko"] {
+  font-size: 98px;
+  color: #ff1a2e;
+}
+
+/* ------------------------------------------------------------------
+   Weapon wheel: a screen-space overlay shown while TAB is held. Dark,
+   translucent and minimal; the highlighted slot is only lightly lit.
+   ------------------------------------------------------------------ */
+
+.weapon-wheel {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: min(405px, 80vmin);
+  height: min(405px, 80vmin);
+  transform: translate(-50%, -50%) scale(0.92);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
+  z-index: 20;
+  /* A very short fade and grow, then hidden for good once it is gone. */
+  transition:
+    opacity 130ms ease-out,
+    transform 130ms ease-out,
+    visibility 0s linear 130ms;
+}
+
+.weapon-wheel[data-open="true"] {
+  transform: translate(-50%, -50%) scale(1);
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity 130ms ease-out,
+    transform 130ms ease-out,
+    visibility 0s;
+}
+
+.weapon-wheel svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  font-family: var(--font-ui);
+}
+
+.ww-disc {
+  fill: rgba(8, 10, 14, 0.87);
+  stroke: rgba(205, 214, 226, 0.34);
+  stroke-width: 1.2;
+}
+
+.ww-sector {
+  fill: transparent;
+  transition: fill 120ms ease-out;
+}
+
+/* The selected slot: a restrained amber fill, kept inside its own sector. */
+.ww-sector.is-selected {
+  fill: rgba(196, 148, 48, 0.42);
+}
+
+.ww-divider {
+  stroke: rgba(205, 214, 226, 0.24);
+  stroke-width: 0.9;
+}
+
+.ww-hub {
+  fill: rgba(5, 7, 10, 0.94);
+  stroke: rgba(205, 214, 226, 0.34);
+  stroke-width: 1.2;
+}
+
+.ww-rim {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 2.5;
+  stroke-linecap: butt;
+  transition: stroke 120ms ease-out;
+}
+
+.ww-rim.is-selected {
+  stroke: #d4a23a;
+}
+
+.ww-icon {
+  fill: none;
+  stroke: #b9c2d0;
+  stroke-width: 1.45;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: stroke 120ms ease-out;
+  /* Placed, sized and stroked from the icon's own bounds (see WeaponWheelView). */
+}
+
+.ww-slot.is-selected .ww-icon {
+  stroke: #ffffff;
+}
+
+.ww-name {
+  fill: #9aa4b4;
+  font-size: 11.5px;
+  font-weight: 400;
+  letter-spacing: 0.16em;
+  text-anchor: middle;
+  transition: fill 120ms ease-out;
+}
+
+.ww-qty {
+  fill: #7f8a9b;
+  font-size: 12px;
+  font-weight: 400;
+  text-anchor: middle;
+}
+
+.ww-slot.is-selected .ww-name {
+  fill: #ffffff;
+  font-size: 12.5px;
+}
+
+.ww-slot.is-selected .ww-qty {
+  fill: #e6dcc4;
+}
+
+/* A reserved (future gun) slot is a placeholder: a quiet empty ring that is
+   never selected, never lit and has nothing to read. */
+.ww-slot[data-reserved="true"] {
+  opacity: 0.26;
+}
+
+/* The dynamite before it is picked up: dimmed, and its name not shown yet. */
+.ww-slot[data-locked="true"] {
+  opacity: 0.26;
+}
+
+/* Until it is picked up the dynamite's slot is an empty ring; its own icon
+   and name are there once it is taken. */
+.ww-slot[data-locked="true"] .ww-icon:not([data-placeholder]),
+.ww-slot[data-empty="true"] .ww-icon:not([data-placeholder]),
+.ww-slot:not([data-locked="true"]):not([data-empty="true"])
+  .ww-icon[data-placeholder] {
+  display: none;
+}
+
+.ww-slot[data-locked="true"] .ww-name,
+.ww-slot[data-empty="true"] .ww-name,
+.ww-slot[data-empty="true"] .ww-qty {
+  visibility: hidden;
+}
+
+/* Inside a smoke cloud the whole view greys out (opacity is set from code). */
+.smoke-overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(86, 92, 100, 0.8) 0%,
+    rgba(58, 63, 70, 0.94) 100%
+  );
+  z-index: 3;
+}
+
+/* A slot with none left stays visible but quiet. */
+.ww-slot[data-empty="true"] {
+  opacity: 0.6;
+}
+
+.ww-center-name {
+  fill: #f2f4f7;
+  font-size: 22px;
+  font-weight: 400;
+  letter-spacing: 0.14em;
+  text-anchor: middle;
+}
+
+.ww-center-qty {
+  fill: #8f9aac;
+  font-size: 14px;
+  font-weight: 400;
+  text-anchor: middle;
+}
+
+/*
+ * The M-key tactical map: a dark top-down plan over the game. It is only drawn:
+ * it never takes the pointer, the keys or the focus, so the game underneath
+ * keeps running and answering to its controls.
+ */
+.tactical-map {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: min(86vw, calc(86vh * 1.3333));
+  aspect-ratio: 1200 / 900;
+  transform: translate(-50%, -50%) scale(0.97);
+  pointer-events: none;
+  user-select: none;
+  z-index: 5;
+  visibility: hidden;
+  opacity: 0;
+  transition:
+    opacity var(--map-ms, 180ms) ease-out,
+    transform var(--map-ms, 180ms) ease-out;
+}
+
+.tactical-map.shown {
+  visibility: visible;
+}
+
+.tactical-map.open {
+  opacity: 0.97;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.tactical-map > canvas,
+.tactical-map > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tactical-map {
+    transition: opacity 0.1s linear;
+  }
+}
+
+/* ------------------------------------------------------------------
+   The player's own health: the HP and a segmented bar. Only a
+   segment's colour glides; the number and the segments change with the
+   health itself.
+   ------------------------------------------------------------------ */
+
+/* The bottom-left cluster: the health and the equipped item share one
+   centreline (flex, align-items: center), so neither sits high or low. */
+.hud-cluster {
+  position: fixed;
+  /* A fixed height (the tallest thing in it, the item icon): the health keeps
+     its place whatever is, or is not, in hand. */
+  height: clamp(56px, 5vw, 76px);
+  left: 28px;
+  bottom: 24px;
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  pointer-events: none;
+  user-select: none;
+  z-index: 10;
+}
+
+.player-health {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: clamp(10px, 1vw, 14px);
+}
+
+.player-health__value {
+  min-width: 2.1em;
+  text-align: right;
+  font-size: clamp(40px, 3.6vw, 54px);
+  line-height: 1;
+  letter-spacing: 0.01em;
+  color: #f2f4f5;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+}
+
+/* Eight crisp rectangles in a dark frame: charcoal when empty, a muted
+   gray-green when filled, a muted red when critical. */
+/* Seven crisp rectangles with no panel behind them: each has its own thin
+   dark outline. Charcoal when empty, a muted gray-green when filled, a
+   muted red when critical. */
+.player-health__bar {
+  display: flex;
+  gap: 4px;
+}
+
+.player-health__segment {
+  position: relative;
+  overflow: hidden;
+  width: clamp(14px, 1.3vw, 19px);
+  height: clamp(18px, 1.6vw, 23px);
+  background: #2a3034;
+  box-shadow: 0 0 0 1px rgba(3, 4, 5, 0.85);
+}
+
+/* The filled part of a segment: it shrinks smoothly from the right as health
+   goes, and its colour glides from gray-green through yellow to red (the
+   colour is set from code, from the health). */
+.player-health__fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0;
+  background: var(--hp-bar, #789483);
+  transition:
+    width 450ms ease-out,
+    background-color 450ms ease-out;
+}
+
+.player-health__value {
+  color: var(--hp-text, #f2f4f5);
+  transition: color 450ms ease-out;
+}
+
+/* ------------------------------------------------------------------
+   The equipped item, just right of the health bar: its icon and its numbers,
+   in muted light grays. Only the item in hand; nothing else is listed.
+   ------------------------------------------------------------------ */
+.equipped {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #c9cfd4;
+}
+
+.equipped.is-empty {
+  visibility: hidden;
+}
+
+.equipped.is-spent {
+  opacity: 0.5;
+}
+
+.hud-icon {
+  display: block;
+  flex: none;
+  width: clamp(56px, 5vw, 76px);
+  height: clamp(56px, 5vw, 76px);
+  overflow: visible;
+  fill: none;
+  stroke: #b9c0c6;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.7));
+}
+
+.equipped__count {
+  display: flex;
+  align-items: baseline;
+  white-space: pre;
+  font-size: clamp(32px, 2.9vw, 42px);
+  line-height: 1;
+  letter-spacing: 0.04em;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+}
+
+.equipped__have {
+  color: #e6e9ec;
+}
+
+.equipped__max {
+  color: #8d959c;
+  font-size: 0.8em;
+}
+
+/* ------------------------------------------------------------------
+   The corner minimap: a round window on the M-key plan, turned to your
+   heading. Circular clipping only: no rim, ring, glow or other frame.
+   ------------------------------------------------------------------ */
+.minimap {
+  position: fixed;
+  top: 18px;
+  right: 18px;
+  width: clamp(194px, 18.5vw, 264px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  overflow: hidden;
+  background: rgba(14, 16, 19, 0.8);
+  pointer-events: none;
+  user-select: none;
+  z-index: 4;
+  transition: opacity 140ms ease-out;
+}
+
+.minimap.hidden {
+  opacity: 0;
+}
+
+.minimap > canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .player-health__fill,
+  .player-health__value {
+    transition: none;
+  }
+}
+
+/* ------------------------------------------------------------------
+   Loading screen: on screen from the first paint until the game is
+   playable. Its bar counts finished start-up stages.
+   ------------------------------------------------------------------ */
+.loading-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  background: #05070a;
+  color: #cfd8e3;
+  font-family: var(--font-ui);
+  transition: opacity 0.45s ease;
+}
+
+.loading-screen.done {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.loading-title {
+  font-size: 56px;
+  letter-spacing: 0.14em;
+  color: #e8edf3;
+}
+
+.loading-bar {
+  position: relative;
+  width: min(360px, 70vw);
+  height: 3px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+/* A faint light sweeping along the bar says the page is alive. It is a
+   transform animation, which the browser runs off the page's own thread, so
+   it keeps moving through the long steps that hold the page up (the bar's
+   width is the real count of finished stages; this adds no progress). */
+.loading-bar::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 30%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.28),
+    transparent
+  );
+  animation: loading-sweep 1.4s linear infinite;
+}
+
+@keyframes loading-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(333%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loading-bar::after {
+    animation: none;
+    display: none;
+  }
+}
+
+.loading-fill {
+  height: 100%;
+  width: 0;
+  background: #c9a227;
+  transition: width 0.4s ease;
+}
+
+.loading-label {
+  font-size: 20px;
+  letter-spacing: 0.12em;
+  min-height: 24px;
+}
+
+.loading-clock {
+  font-size: 14px;
+  letter-spacing: 0.1em;
+  opacity: 0.45;
+}
+
+.loading-screen.failed .loading-label {
+  color: #e0705a;
+}
+
+/* ------------------------------------------------------------------
+   The objectives list, left of the screen: a small, quiet panel. A row
+   is a circle and a line of text. The current one has an amber circle,
+   an upcoming one a grey circle and dimmer text, a done one a green
+   circle with a tick and a struck-through line, which then slides up
+   and fades out. Rows are joined by a dashed line behind the circles
+   (only when there is more than one row).
+   ------------------------------------------------------------------ */
+.objectives {
+  --dot: 16px;
+  --line: 21px;
+  --gap: 12px;
+  --amber: #d4a23a;
+  --grey: #6a6f77;
+  --green: #5aa467;
+  position: fixed;
+  left: 24px;
+  top: 24px;
+  width: min(400px, 36vw);
+  min-width: 190px;
+  padding: 13px 18px 15px 15px;
+  background: linear-gradient(
+    90deg,
+    rgba(8, 10, 13, 0.62),
+    rgba(8, 10, 13, 0.3) 70%,
+    rgba(8, 10, 13, 0)
+  );
+  border-radius: 3px;
+  color: #e4e7eb;
+  pointer-events: none;
+  user-select: none;
+  z-index: 10;
+}
+
+.objectives__title {
+  margin: 0 0 14px;
+  font-family: var(--font-ui);
+  font-size: 16px;
+  letter-spacing: 0.22em;
+  color: rgba(228, 231, 235, 0.62);
+}
+
+.objectives__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  scrollbar-width: none;
+}
+
+.objectives__list::-webkit-scrollbar {
+  display: none;
+}
+
+.objective {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: var(--gap);
+  font-family: system-ui, "Segoe UI", Roboto, sans-serif;
+  font-size: 16px;
+  line-height: var(--line);
+  transition:
+    opacity 320ms ease,
+    transform 320ms ease,
+    height 320ms ease,
+    margin-bottom 320ms ease;
+}
+
+.objective:last-child {
+  margin-bottom: 0;
+}
+
+/* The dashed line to the next row: it starts under this row's circle and
+   ends at the top of the next row's circle, so it follows wrapped text. */
+.objective:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  z-index: 0;
+  left: calc(var(--dot) / 2 - 0.5px);
+  top: calc((var(--line) - var(--dot)) / 2 + var(--dot));
+  bottom: calc(-1 * var(--gap) + (var(--line) - var(--dot)) / 2);
+  border-left: 1px dashed rgba(106, 111, 119, 0.7);
+}
+
+.objective.is-complete:not(:last-child)::before {
+  border-left-color: rgba(90, 164, 103, 0.6);
+}
+
+.objective__dot {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  box-sizing: border-box;
+  width: var(--dot);
+  height: var(--dot);
+  margin-top: calc((var(--line) - var(--dot)) / 2);
+  border: 2px solid var(--grey);
+  border-radius: 50%;
+  background: #0b0d10;
+  color: transparent;
+  transition:
+    background-color 200ms ease,
+    border-color 200ms ease,
+    color 200ms ease;
+}
+
+.objective__dot svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.objective__text {
+  position: relative;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: rgba(228, 231, 235, 0.92);
+  transition:
+    color 200ms ease,
+    background-size 260ms ease;
+  background: linear-gradient(currentColor, currentColor) no-repeat 0 55% / 0%
+    1px;
+}
+
+.objective.is-current .objective__dot {
+  border-color: var(--amber);
+  background: rgba(212, 162, 58, 0.22);
+}
+
+.objective.is-current .objective__text {
+  color: #f1f3f5;
+  font-weight: 500;
+}
+
+.objective.is-upcoming .objective__text {
+  opacity: 0.5;
+}
+
+.objective.is-complete .objective__dot {
+  border-color: var(--green);
+  background: var(--green);
+  color: #0b0d10;
+}
+
+.objective.is-complete .objective__text {
+  color: rgba(120, 190, 134, 0.85);
+  background-size: 100% 1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .objective,
+  .objective__dot,
+  .objective__text {
+    transition: none;
+  }
+}
+
+@media (max-height: 520px) {
+  .objectives {
+    top: 16px;
+    left: 16px;
+  }
+}
+
+/* The brief flash of the dynamite going off (its strength is set from code). */

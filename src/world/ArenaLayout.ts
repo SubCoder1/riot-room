@@ -1,23 +1,97 @@
+import type { BrokenConcreteDefinition } from "./BrokenConcrete";
+import type { BrokenSlabDefinition } from "./BrokenSlab";
+import { SLIDE_COVER_SCALE, isSlideHatch, slideDistance } from "./SlideHatch";
+
 /**
- * The graybox arena as plain data: no Three.js, no rendering. The mesh builder,
+ * The graybox map as plain data: no Three.js, no rendering. The mesh builder,
  * the collision module, the spawn system and the tests all read this one
- * description, so the map is defined in exactly one place.
+ * description, so the map is defined in exactly one place. The pieces
+ * themselves are made by MapParts and placed in UpperFloorMap.
  *
- * Coordinates: the arena is centred on (0, 0). North is -z. Heights are metres
- * above the main floor (y = 0).
+ * Coordinates: the map is centred on (0, 0). North is -z, east is +x. Heights
+ * are metres above the main floor (y = 0).
+ *
+ * Collision is a height field over (x, z): every solid is a column from the
+ * floor up to its top, so nothing can be walked under. Roofs are drawn but do
+ * not collide.
  */
 
 export type RiseDirection = "+x" | "-x" | "+z" | "-z";
 
-/** A flat-topped block standing on the floor (platform, cover, stair step). */
+/** What a box is, so the builder can colour it and the tests can find it. */
+export type PartRole =
+  | "floor"
+  | "wall"
+  | "railing"
+  | "ledge"
+  | "roof"
+  | "catwalk"
+  | "hatch"
+  | "prop"
+  | "machinery";
+
+/** A flat-topped block standing on the floor (floor slab, wall, railing, ledge, stair step). */
 export interface BoxSolid {
   kind: "box";
   id: string;
+  role?: PartRole;
+  /**
+   * Where the drawn block starts (default: `bottom`). Collision counts the
+   * block as solid from `bottom` (the ground by default) up to `height`; `base`
+   * only stops a wall standing on a floor from being drawn through it.
+   */
+  base?: number;
+  /**
+   * Underside for collision (default 0, a column from the ground). Anything
+   * hanging over open space, such as a balcony, a roof or a catwalk, sets it so
+   * a character can walk underneath.
+   */
+  bottom?: number;
+  /**
+   * How high the solid stops a walking or jumping body, if more than it is
+   * drawn: a railing looks hip-high but cannot be vaulted. Shots, grenades and
+   * sight lines only count its drawn height.
+   */
+  blockTop?: number;
+  /**
+   * Collision only: something else draws it (a pile of bags, bricks, rubble or
+   * planks, whose pieces fill this box). The box is the pile's outline.
+   */
+  hidden?: boolean;
+  /**
+   * A wall section that is structurally weak: solid to a player like any wall,
+   * but marked as one Batman will be able to break through (not implemented
+   * yet: nothing reads this flag so far).
+   */
+  weak?: boolean;
+  /**
+   * Drawn as tinted glass instead of its role's material. Collision is by role
+   * as usual (a glass barrier stops a body like a railing, a glass roof panel
+   * holds you up like a roof).
+   */
+  glass?: boolean;
+  /**
+   * For shots, grenades and sight lines only: the box is a framework (a loaded
+   * shelving unit), and a line is stopped only inside one of these parts, so it
+   * passes through the open gaps. A walking body still treats the whole box as
+   * solid.
+   */
+  frame?: FramePart[];
   minX: number;
   maxX: number;
   minZ: number;
   maxZ: number;
   height: number;
+}
+
+/** One solid piece of a framework: its box, with heights above the world's floor. */
+export interface FramePart {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  minY: number;
+  maxY: number;
 }
 
 /** An inclined surface that rises from the floor to `height` along `direction`. */
@@ -39,6 +113,8 @@ export interface CylinderSolid {
   z: number;
   radius: number;
   height: number;
+  /** Underside, like BoxSolid.bottom (a tank on a roof does not block the room below). */
+  bottom?: number;
 }
 
 export type Solid = BoxSolid | RampSolid | CylinderSolid;
@@ -63,67 +139,162 @@ export interface SpawnPoint {
   x: number;
   y: number;
   z: number;
-  /** Camera yaw that looks at the arena centre. */
+  /** Camera yaw that looks at the point the spawn faces. */
   yaw: number;
 }
 
-/**
- * A spot that could later hold a rock pile or other pickup. It is data only
- * (nothing spawns there yet). Sites are meant to be valuable but exposed: open
- * floor with several ways in, never a protected corner.
- */
-export interface ResourceSite {
+export type Side = "n" | "s" | "e" | "w";
+
+export interface DoorDefinition {
+  side: Side;
+  /** Centre of the opening along the wall (x for n / s walls, z for e / w). */
+  at: number;
+  width: number;
+}
+
+/** Something you can stand in or on, kept as data for the tests, the debug view and later game modes. */
+export type ZoneKind =
+  "room" | "balcony" | "walkway" | "deck" | "landing" | "corridor";
+
+export interface Zone {
   id: string;
-  label: string;
+  name: string;
+  kind: ZoneKind;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  /** Height of the floor you stand on. */
+  floorY: number;
+}
+
+export interface RoomDefinition extends Zone {
+  kind: "room";
+  doors: DoorDefinition[];
+}
+
+/** A ladder against a vertical face. Climbing itself is not built yet; this is where it will go. */
+export interface LadderDefinition {
+  id: string;
+  /** Centre of the ladder, a hand's width off the face. */
   x: number;
   z: number;
+  /** Which way the face looks (out into the open space the ladder is reached from). */
+  normal: RiseDirection;
+  width: number;
+  bottomY: number;
+  topY: number;
+  /** Where a player stands to start climbing (on the floor at the foot). */
+  approach: { x: number; z: number };
+  /** Where a player ends up standing at the top. */
+  exit: { x: number; z: number };
+  /** Hard to see from the main routes (still usable by everyone). */
+  secret?: boolean;
+  /**
+   * A roof hatch above the ladder that must be opened (E) before the climb can
+   * pass. `stopY` is the highest foot height with the head still under it.
+   */
+  hatch?: { id: string; stopY: number };
 }
 
-export const ARENA_SIZE = 40;
-export const ARENA_HALF = ARENA_SIZE / 2;
-export const WALL_HEIGHT = 4;
-export const WALL_THICKNESS = 0.45;
-
-function box(
-  id: string,
-  centerX: number,
-  centerZ: number,
-  width: number,
-  depth: number,
-  height: number,
-): BoxSolid {
-  return {
-    kind: "box",
-    id,
-    minX: centerX - width / 2,
-    maxX: centerX + width / 2,
-    minZ: centerZ - depth / 2,
-    maxZ: centerZ + depth / 2,
-    height,
-  };
+/** A hatch in a roof: shut it is part of the roof, opened it leaves a hole. */
+export interface HatchDefinition {
+  id: string;
+  ladderId: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  /** Underside and top of the roof it sits in. */
+  bottom: number;
+  top: number;
 }
 
-function ramp(
-  id: string,
-  minX: number,
-  maxX: number,
-  minZ: number,
-  maxZ: number,
-  height: number,
-  direction: RiseDirection,
-): RampSolid {
-  return { kind: "ramp", id, minX, maxX, minZ, maxZ, height, direction };
+/** A low step a player can climb onto (jump now, a proper climb later). */
+export interface LedgeDefinition {
+  id: string;
+  /** Floor you climb up from. */
+  fromY: number;
+  /** Height of the top. */
+  topY: number;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
 }
 
-function pillar(
-  id: string,
-  x: number,
-  z: number,
-  radius = 0.6,
-  height = 2.2,
-): CylinderSolid {
-  return { kind: "cylinder", id, x, z, radius, height };
+/**
+ * Drawn but not solid: roofs over rooms and the lintels above doors. Collision
+ * is a height field, so anything overhead would otherwise act as a wall.
+ */
+export type OverheadMaterial =
+  "roof" | "steel" | "pipe" | "duct" | "glass" | "hazard";
+
+export interface Overhead {
+  id: string;
+  /** How it is drawn (default "roof"). */
+  material?: OverheadMaterial;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  bottom: number;
+  top: number;
 }
+
+/**
+ * The arena's x range. It was -32 to 32; the Ruins' chamber has since been
+ * extended east, so the east edge stands ARENA_EAST_EXTENSION further out and
+ * the map is no longer centred on x = 0 (use ARENA_MIN_X and ARENA_MAX_X for
+ * its edges). ARENA_HALF_X is the old half width: where the west edge, and the
+ * rooms built against the old east one, still stand.
+ */
+export const ARENA_EAST_EXTENSION = 6;
+export const ARENA_HALF_X = 32;
+export const ARENA_MIN_X = -ARENA_HALF_X;
+export const ARENA_MAX_X = ARENA_HALF_X + ARENA_EAST_EXTENSION;
+export const ARENA_WIDTH = ARENA_MAX_X - ARENA_MIN_X;
+export const ARENA_DEPTH = 48;
+export const ARENA_HALF_Z = ARENA_DEPTH / 2;
+
+export const OUTER_WALL_THICKNESS = 0.45;
+
+/** Height of the upper floor above the ground. */
+export const UPPER_FLOOR_Y = 4;
+
+/**
+ * The three roof layers (tops). Each is a jump or a short climb above the last:
+ * room roofs, a medium roof over the decks and walkways, and a raised high roof.
+ */
+export const ROOF_LOW = 8.1;
+
+export const ROOF_MID = 9.3;
+export const ROOF_HIGH = 10.8;
+
+/**
+ * The wall round the whole edge of the map: well above the highest roof you
+ * can stand on, so from any roof it reads as the edge of the world and not
+ * something to jump over.
+ */
+export const PERIMETER_WALL_HEIGHT = ROOF_HIGH + 2.4;
+
+/** Room walls above their floor, and the height of a doorway. */
+export const ROOM_WALL_HEIGHT = 3.8;
+export const DOOR_HEIGHT = 2.6;
+export const DOOR_WIDTH = 2;
+export const WALL_THICKNESS = 0.3;
+
+/**
+ * A railing is drawn hip-high and can be shot over, but it stops a body like a
+ * wall (see RAILING_BLOCK_HEIGHT): nobody walks, runs or jumps over it. The way
+ * off an edge is a gap, a stair or a ladder.
+ */
+export const RAILING_HEIGHT = 1.1;
+
+/** What a railing stops a body at: above the highest jump and step (about 1.4 m). */
+export const RAILING_BLOCK_HEIGHT = 1.6;
+export const RAILING_THICKNESS = 0.2;
+export const ROOF_THICKNESS = 0.3;
 
 /** Expands a flight of stairs into its individual steps. */
 export function stairsToSteps(stairs: StairsDefinition): BoxSolid[] {
@@ -152,23 +323,484 @@ export function stairsToSteps(stairs: StairsDefinition): BoxSolid[] {
   return steps;
 }
 
+/**
+ * A strong overhead anchor (a steel beam or truss, a rail) that a later
+ * hanging or swinging system can use. Data only: nothing hangs from it yet.
+ */
+export interface HangZone {
+  id: string;
+  name: string;
+  x: number;
+  z: number;
+  /** Height of the underside of the beam. */
+  y: number;
+  /** Which way the beam runs and how long it is (metres). */
+  axis: "x" | "z";
+  length: number;
+  /** The floor under the hang point (the arena ground, a deck, a warehouse floor). */
+  floorY: number;
+}
+
+/** How far below the beam's underside a hanging character's feet hang. */
+export const HANG_DROP = 1.7;
+
+/** A metal grate in the arena floor: a way into the vents, for the vigilante only. */
+export interface VentGrate {
+  id: string;
+  x: number;
+  z: number;
+  halfX: number;
+  halfZ: number;
+}
+
+/**
+ * The ventilation system under the arena floor: grates in the floor and the
+ * tunnels joining them (axis-aligned rectangles on a 0.6 m grid). It is
+ * entered and left only by the vigilante, through a grate, by an interaction:
+ * the floor itself stays solid for everyone.
+ */
+export interface VentNetwork {
+  id: string;
+  /** Height of the floor the grating is set in (0 the arena floor, 4 the upper floor). */
+  surfaceY: number;
+  grates: VentGrate[];
+  /**
+   * The tunnels. A tunnel with `grated: false` is a plain connector under the
+   * floor: no grating over it and no way in or out of it from above.
+   */
+  tunnels: Array<{
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+    grated?: boolean;
+  }>;
+  /**
+   * Spots over the tunnels left as plain solid floor (no grating, no way in or
+   * out): where a ladder starts, so its foot is not a vent.
+   */
+  closed: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }>;
+}
+
+/** What a pile of building material is made of. */
+export type PileKind =
+  | "cement"
+  | "bags"
+  | "bagwall"
+  | "bricks"
+  | "rubble"
+  | "wood"
+  | "barricade"
+  | "pipes"
+  | "fittings";
+
+/** One piece of a pile (a bag, a brick, a plank or a chunk), centred on the pile. */
+export interface PileElement {
+  shape:
+    "bag" | "brick" | "plank" | "chunk" | "rock" | "slab" | "pipe" | "cable";
+  /** Centre, metres: x and z from the pile's centre, y above the surface it stands on. */
+  x: number;
+  y: number;
+  z: number;
+  /** Full size along each of its own axes. */
+  sx: number;
+  sy: number;
+  sz: number;
+  /** Turn (radians, XYZ order). */
+  rx: number;
+  ry: number;
+  rz: number;
+  /** 0xRRGGBB, a little different for every piece. */
+  color: number;
+}
+
+/**
+ * A pile of building material: drawn from its `elements`, stopping a body by
+ * its hidden collision boxes (listed in `solids`, which fit the pieces).
+ */
+export interface PileDefinition {
+  id: string;
+  kind: PileKind;
+  /** Centre on the surface, and the height of the surface it stands on. */
+  x: number;
+  z: number;
+  baseY: number;
+  elements: PileElement[];
+  /** Ids of its collision boxes in `ArenaLayout.walls`. */
+  solids: string[];
+  /**
+   * Drawn as a group of its own (named `anim:<id>`) instead of merged into
+   * the map's piles, so the game can move it (a running generator's shake).
+   */
+  animated?: boolean;
+}
+
+/**
+ * A flat soft mark laid on a floor: worn dirt in front of a doorway, an oil
+ * stain under machinery, dust round a pile. Drawn only; never collides.
+ */
+export interface DecalDefinition {
+  id: string;
+  kind: "wear" | "stain" | "dust";
+  x: number;
+  z: number;
+  /** Height of the floor it lies on. */
+  y: number;
+  /** Size along x and z before it is turned. */
+  width: number;
+  depth: number;
+  /** Turn about the vertical (radians). */
+  rotation: number;
+  /** 0xRRGGBB and how opaque it is at its middle (0 to 1). */
+  color: number;
+  alpha: number;
+}
+
 export interface ArenaLayout {
-  size: number;
+  width: number;
+  depth: number;
+  /** Floor slabs, piers, ledges (anything you stand on). */
   platforms: BoxSolid[];
+  /** Room walls and railings. */
+  walls: BoxSolid[];
   ramps: RampSolid[];
   stairs: StairsDefinition[];
-  covers: BoxSolid[];
   pillars: CylinderSolid[];
+  ladders: LadderDefinition[];
+  ledges: LedgeDefinition[];
+  overheads: Overhead[];
+  /** Exposed structural steel: drawn as one merged mesh; only columns are solid. */
+  steel: SteelMember[];
+  hangZones: HangZone[];
+  hatches: HatchDefinition[];
+  /** Heights of the walkable roof layers, lowest first. */
+  roofLevels: number[];
+  rooms: RoomDefinition[];
+  /** Balconies, landings, walkways and open decks (rooms are in `rooms`). */
+  zones: Zone[];
   spawnPoints: SpawnPoint[];
-  resourceSites: ResourceSite[];
+  /** The ventilation system under the arena floor. */
+  vents: VentNetwork;
+  /** The ventilation system in the upper floor (along the walkways, touching the rooms). */
+  upperVents: VentNetwork;
+  /** Piles of cement bags, bricks, rubble and planks (drawn from pieces). */
+  piles: PileDefinition[];
+  /** Dirt, stains and dust on floors (drawn only). */
+  decals: DecalDefinition[];
+  /** Barriers with a wavy top (drawn as one mesh; their slices are the collision). */
+  curves: CurvedTopDefinition[];
+  /** Small local lights over work areas (no shadows, short range). */
+  lights: LightDefinition[];
+  /** Fuel-powered generators players can refuel. */
+  generators: GeneratorDefinition[];
+  /** Pools of spilled fuel that a Molotov or a grenade blast can set alight. */
+  fuelSpills?: FuelSpillDefinition[];
+  /** Items lying where players take them (none yet: an armory will use this). */
+  pickups: PickupDefinition[];
+  /** Site plans on the spawn-area walls. */
+  posters: PosterDefinition[];
+  /** Police tape strung across approaches (drawn only, never solid). */
+  tapes?: TapeDefinition[];
+  /** Spray paint on walls (drawn only). */
+  graffiti?: GraffitiDefinition[];
+  /** Steel drums with a fire burning in them (the fire and its glow are drawn only). */
+  fireDrums?: FireDrumDefinition[];
+  /** A puddle with a live current through it, until the power is cut. */
+  electricPuddles?: ElectricPuddleDefinition[];
+  /** The one switch that cuts that current (mounted on a wall, facing `nx`, `nz`). */
+  powerCutoff?: PowerCutoffDefinition;
+  /**
+   * Blocks that stop a shot, a throw or a line of sight but never a body: the
+   * small drawn props (a chair, a bucket, a cable reel) that are not worth a
+   * collision box a player would have to walk round.
+   */
+  shotSolids?: BoxSolid[];
+  /** Slanted panes of tinted glass (drawn; their collision is hidden boxes). */
+  panes: GlassPaneDefinition[];
+  /**
+   * Broken concrete drawn in its real shape (a column with a corner gone, a
+   * wall face burst in); its collision is the wall solids round it.
+   */
+  brokenConcrete?: BrokenConcreteDefinition[];
+  /**
+   * Floor slabs whose edge has broken away, drawn in their real shape; their
+   * collision is the slab's own boxes in `platforms` (marked hidden there).
+   */
+  brokenSlabs?: BrokenSlabDefinition[];
+  /**
+   * Parts of the ground floor sunk below it (the Ruins chamber): inside each
+   * the ground is at `y`, not 0, and the arena's floor slab is cut away over
+   * it (a lower slab is drawn there instead).
+   */
+  sunkenFloors?: SunkenFloor[];
+}
+
+/** A rectangle of the ground floor whose ground lies at `y` (below 0). */
+export interface SunkenFloor {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  y: number;
+}
+
+/** Where the ground is at (x, z): 0, or a sunken floor's level there. */
+export function groundBase(
+  layout: Pick<ArenaLayout, "sunkenFloors">,
+  x: number,
+  z: number,
+): number {
+  // (Edges included: sunk areas that share an edge leave no seam at 0 on it.)
+  for (const s of layout.sunkenFloors ?? []) {
+    if (x >= s.minX && x <= s.maxX && z >= s.minZ && z <= s.maxZ) {
+      return s.y;
+    }
+  }
+
+  return 0;
+}
+
+/** One tilted pane of tinted glass: four corners, in order round its edge. */
+export interface GlassPaneDefinition {
+  id: string;
+  corners: [Vec3, Vec3, Vec3, Vec3];
+}
+
+/** A short-range point light: a task light or a pendant lamp. */
+/** A shallow puddle (an ellipse on the floor `y`) the current runs through. */
+export interface ElectricPuddleDefinition {
+  id: string;
+  x: number;
+  z: number;
+  y: number;
+  /** Half sizes along x and z, metres. */
+  rx: number;
+  rz: number;
+  /** A strip across it (z from, to) with no water and no current: a vent grate's way stays open. */
+  gap?: { minZ: number; maxZ: number };
+  /** Open to the sky: raindrops land on it (rings on the water). */
+  rain?: boolean;
+}
+
+/** Where the cutoff lever is: on a wall at (x, y, z), facing out along (nx, nz). */
+export interface PowerCutoffDefinition {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  nx: number;
+  nz: number;
+}
+
+/** A drum with a fire in it: where its mouth is (the floor it stands on is `y` - 0.88). */
+export interface FireDrumDefinition {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  /**
+   * Whether its light casts shadows (the default). Each one costs a texture
+   * slot in every lit material and the GPU has only 16, so the drums in
+   * rooms of their own go without and are kept inside their room by its light
+   * region instead.
+   */
+  shadow?: boolean;
+  /** How strong its light is, against the usual 1. */
+  glow?: number;
+}
+
+export interface LightDefinition {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  /** 0xRRGGBB. */
+  color: number;
+  intensity: number;
+  /** Range in metres: nothing is lit beyond it. */
+  distance: number;
+  /**
+   * A focused floodlight instead of a point light: it points at `target` and
+   * lights a cone of `angle` radians (default 0.8). No shadows unless asked.
+   */
+  target?: { x: number; y: number; z: number };
+  angle?: number;
+  castShadow?: boolean;
+}
+
+/** One length of tape: its ends (absolute) and how far its middle hangs. */
+export interface TapeRun {
+  from: [number, number, number];
+  to: [number, number, number];
+  sag: number;
+  /** Where along the printed text the strip starts, in tiles (a torn piece). */
+  textStart?: number;
+  /** Lies on its side: its width runs level, across the strip (hanging or on the floor). */
+  flat?: boolean;
+}
+
+/** Tape strung round one place, and where it is read from (its text faces there). */
+export interface TapeDefinition {
+  id: string;
+  runs: TapeRun[];
+  /** What is left of it once it has been blown apart (hidden until then). */
+  torn?: TapeRun[];
+  viewer: [number, number, number];
+}
+
+/** Spray paint on a wall: painted onto a plane a hair off the wall (see WallGraffiti). */
+export interface GraffitiDefinition {
+  id: string;
+  /** Centre of the piece, and the wall's normal (x, z) pointing into the room. */
+  x: number;
+  y: number;
+  z: number;
+  nx: number;
+  nz: number;
+  width: number;
+  height: number;
+  kind:
+    | "tag"
+    | "hand"
+    | "cross"
+    | "warning"
+    | "crown"
+    | "tally"
+    | "target"
+    | "skull"
+    | "claws"
+    | "rules"
+    | "damp"
+    | "streaks"
+    | "soot";
+  /** The lettering (uppercase letters and digits it knows). */
+  text?: string;
+  /** Groups of five, for a tally. */
+  count?: number;
+  /** How worn the paint is (0 fresh to 1 nearly gone). */
+  fade?: number;
+  seed: number;
+}
+
+/** A site plan hung on a wall: drawn from the layout when the arena is built. */
+export interface PosterDefinition {
+  id: string;
+  /** Centre of the poster, and how big it is. */
+  x: number;
+  y: number;
+  z: number;
+  width: number;
+  height: number;
+  /** The unit step out from the wall it hangs on. */
+  nx: number;
+  nz: number;
+  /** Which spawn area this one is in (its "you are here"). */
+  here: "nw";
+}
+
+/** The Venom components' pickups (mission items, never utilities). */
+export type MissionPickupType =
+  | "WT_STABILIZER"
+  | "VENOM_COMPOUND"
+  | "VENOM_DELIVERY";
+
+/** An item lying on a surface that a player can take (it comes back later). */
+export interface PickupDefinition {
+  id: string;
+  /**
+   * Which of the player's utilities it adds to. A Venom component is not a
+   * utility (it is not in the inventory or the weapon wheel): taking it is a
+   * mission event only (see mission/VenomComponents).
+   */
+  type: "GRENADE" | "SMOKE" | "MOLOTOV" | MissionPickupType;
+  x: number;
+  y: number;
+  z: number;
+  amount: number;
+  /** Seconds until it is there again after it is taken. */
+  respawn: number;
+}
+
+/**
+ * A pool of fuel on a floor (with the trail that runs to it): the ONE
+ * designated fuel hazard of its place. `radius` reaches the edge of the pool
+ * and the end of its trail; a bottle that breaks inside it, or a blast close
+ * to it, sets it alight (once a round).
+ */
+export interface FuelSpillDefinition {
+  id: string;
+  /** Centre of the pool, on the floor. */
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  /** Where the oil comes from (the leaking drum's mouth), for the trail. */
+  source: { x: number; z: number };
+  /**
+   * The trail from the leak on through the pool (and past it), as points on
+   * the floor: the oil is drawn along it, and a bottle that breaks within
+   * `TRAIL_REACH` of it (a body's width) lights the spill too.
+   */
+  path?: Array<{ x: number; z: number }>;
+  /** Further lobes of the pool (a wide puddle runs into several), drawn and lit like it. */
+  lobes?: Array<{ x: number; z: number; r: number }>;
+  /** Where the fuel fire burns (the heart of the burning), if not the pool's centre. */
+  fire?: { x: number; z: number };
+  /**
+   * Warning signs on the walls round it (a flammable-spill notice): where one
+   * hangs (`y` above the floor) and the unit step out from its wall.
+   */
+  signs?: Array<{ x: number; y: number; z: number; nx: number; nz: number }>;
+}
+
+/** A fuel-powered generator with a filler cap a player can pour into. */
+export interface GeneratorDefinition {
+  id: string;
+  name: string;
+  /** The filler cap (drawn only: nothing is poured into it). */
+  x: number;
+  y: number;
+  z: number;
+  /** The lighting circuit it runs (see `PowerCircuits`). */
+  circuit: "interior" | "exterior";
+  /** In front of its control panel: where a player stands to switch it off. */
+  panel: { x: number; z: number };
+  /** Its red indicator lamp (world position), drawn by the game. */
+  indicator: { x: number; y: number; z: number };
+  /** How wide its control panel's plate is (centred on the indicator), for its access paint. */
+  panelWidth?: number;
+  /** Id of the pile (`PileDefinition.id`) that is its body. */
+  body: string;
+  /** Where its exhaust comes out (world), for the smoke. */
+  exhaust: { x: number; y: number; z: number };
+}
+
+/**
+ * A barrier whose top follows a curve: `heights` are the absolute tops, evenly
+ * spaced from the low end to the high end of its long side (x when `alongX`).
+ */
+export interface CurvedTopDefinition {
+  id: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  base: number;
+  alongX: boolean;
+  heights: number[];
 }
 
 /** Camera yaw at (x, z) that looks toward (lookX, lookZ). */
-function yawToward(x: number, z: number, lookX: number, lookZ: number): number {
+export function yawToward(
+  x: number,
+  z: number,
+  lookX: number,
+  lookZ: number,
+): number {
   return Math.atan2(-(lookX - x), -(lookZ - z));
 }
 
-function spawn(
+export function spawn(
   index: number,
   x: number,
   z: number,
@@ -185,150 +817,112 @@ function spawn(
   };
 }
 
-function site(index: number, x: number, z: number): ResourceSite {
-  return { id: `resource-${index}`, label: `R${index}`, x, z };
+/** How high a sliding cover lies above the roof (m): a low plate, a step. */
+export const SLIDE_COVER_THICKNESS = 0.05;
+
+/**
+ * The lid of an opened hatch: the panel standing on its hinge (the hole's west
+ * edge), a solid you cannot walk through. It only exists while the hatch is open.
+ */
+export function hatchLid(hatch: HatchDefinition): BoxSolid {
+  const width = (hatch.maxX - hatch.minX) * 0.96;
+
+  // A sliding cover: when open it lies flat on the roof, clear of the opening.
+  if (isSlideHatch(hatch.id)) {
+    const depth = hatch.maxZ - hatch.minZ;
+    const shift = slideDistance(depth);
+    const centre = (hatch.minZ + hatch.maxZ) / 2 - shift;
+    const half = (depth * SLIDE_COVER_SCALE) / 2;
+
+    return {
+      kind: "box",
+      id: `${hatch.id}-lid`,
+      role: "hatch",
+      minX: hatch.minX + 0.02,
+      maxX: hatch.minX + 0.02 + width,
+      minZ: centre - half,
+      maxZ: centre + half,
+      bottom: ROOF_HIGH,
+      height: ROOF_HIGH + SLIDE_COVER_THICKNESS,
+    };
+  }
+
+  return {
+    kind: "box",
+    id: `${hatch.id}-lid`,
+    role: "hatch",
+    minX: hatch.minX - 0.15,
+    maxX: hatch.minX + 0.15,
+    minZ:
+      (hatch.minZ + hatch.maxZ) / 2 - ((hatch.maxZ - hatch.minZ) * 0.96) / 2,
+    maxZ:
+      (hatch.minZ + hatch.maxZ) / 2 + ((hatch.maxZ - hatch.minZ) * 0.96) / 2,
+    bottom: hatch.top,
+    height: hatch.top + width,
+  };
 }
 
 /**
- * COMBAT-FIRST FREE-FOR-ALL LAYOUT (north is -z).
- *
- * Every strong position is paired with a weakness:
- *
- *  - There is no central platform. The middle is open floor around a 2 m
- *    monolith and a pinwheel of hoppable low walls: a place fights happen, and
- *    that can be fought around, through and over, not a hill to sit on.
- *  - Four big corner columns seal the corners, so there are no two-wall pockets
- *    to camp in and no unbroken ring to run round the perimeter forever.
- *  - Three high positions, each different:
- *      NORTH WALKWAY (2.0 m): long and narrow, so it is exposed along its whole
- *        length and a hit can knock you off. Ramp at one end, stairs at the
- *        other.
- *      EAST TOWER (2.6 m): small, one long open staircase up, or a jump up from
- *        the step beside it. Open to attack from three sides.
- *      WEST TERRACE (1.2 m): low, with a ramp, stairs and an open drop, and a
- *        lane behind it that lets you come at it from the rear.
- *  - Mid level: 0.8 m walls (hop over) and 2 m blocks (go around), set so that
- *    one side of a piece is always open for a flanker.
- *
- * Cover heights follow the ~0.93 m jump: 0.8 m can be hopped, 1.2 m can be
- * jumped onto, anything taller must be walked around.
+ * A ladder's body: a slim solid against its face, so nobody walks through the
+ * rails. It stops 0.3 m under the top, so it never makes a ledge at the floor
+ * the ladder tops out on.
  */
-export const ARENA_LAYOUT: ArenaLayout = {
-  size: ARENA_SIZE,
+export function ladderBody(ladder: LadderDefinition): BoxSolid {
+  const alongX = ladder.normal.endsWith("z");
+  const sign = ladder.normal.startsWith("+") ? 1 : -1;
+  // The ladder stands 0.12 m off its face; its body reaches 0.18 m out from it.
+  const face = (alongX ? ladder.z : ladder.x) - sign * 0.12;
+  const out = [face, face + sign * 0.18].sort((a, b) => a - b);
+  const half = ladder.width / 2 + 0.04;
+  const across = alongX ? ladder.x : ladder.z;
 
-  platforms: [
-    box("north-walkway", 0, -9.5, 14, 3.5, 2.0),
-    box("east-tower", 13, 5, 6, 6, 2.6),
-    box("east-step", 8, 5, 4, 4, 1.3),
-    box("west-terrace", -14, 4, 6, 8, 1.5),
-  ],
+  return {
+    kind: "box",
+    id: `${ladder.id}-body`,
+    role: "machinery",
+    minX: alongX ? across - half : out[0],
+    maxX: alongX ? across + half : out[1],
+    minZ: alongX ? out[0] : across - half,
+    maxZ: alongX ? out[1] : across + half,
+    bottom: ladder.bottomY,
+    height: ladder.topY - 0.3,
+  };
+}
 
-  ramps: [
-    ramp("walkway-ramp-west", -13.5, -7, -10.75, -8.25, 2.0, "+x"),
-    ramp("step-ramp", 1.5, 6, 4.5, 7, 1.3, "+x"),
-    ramp("terrace-ramp-south", -16, -12.5, 8, 12.5, 1.5, "-z"),
-  ],
+export type SteelKind = "column" | "beam" | "brace" | "truss" | "support";
 
-  stairs: [
-    {
-      id: "walkway-stairs-east",
-      start: 11.9,
-      direction: "-x",
-      crossMin: -10.75,
-      crossMax: -8.25,
-      steps: 7,
-      rise: 2 / 7,
-      tread: 0.7,
-    },
-    {
-      id: "tower-stairs-south",
-      start: 14.3,
-      direction: "-z",
-      crossMin: 11,
-      crossMax: 14,
-      steps: 9,
-      rise: 2.6 / 9,
-      tread: 0.7,
-    },
-    {
-      id: "terrace-stairs-east",
-      start: -7.5,
-      direction: "-x",
-      crossMin: 1,
-      crossMax: 4,
-      steps: 5,
-      rise: 0.3,
-      tread: 0.7,
-    },
-  ],
+export type Vec3 = [x: number, y: number, z: number];
 
-  covers: [
-    // Centre: a monolith and a pinwheel of low walls around it.
-    box("monolith", 0, 0, 2, 2, 2.0),
-    box("cover-low-1", 3.5, -3.5, 4, 1, 0.8),
-    box("cover-low-2", 3.5, 1.75, 1, 2.5, 0.8),
-    box("cover-low-3", -3.5, 3.5, 4, 1, 0.8),
-    box("cover-low-4", -3.5, -3.5, 1, 4, 0.8),
-    // North-east brickyard: two blocks that overlap in sight but not in path.
-    box("cover-block-5", 12.5, -6.2, 1.2, 3, 2.0),
-    box("cover-block-6", 14, -13, 1.2, 4, 2.0),
-    // North-west.
-    box("cover-block-7", -13, -5, 1.2, 4, 2.0),
-    box("cover-block-13", -14, -13.5, 1.2, 3, 2.0),
-    // South-west alley: two blocks with a 2.8 m lane between them.
-    box("cover-block-3", -9, 10, 6, 1.2, 2.0),
-    box("cover-block-8", -9, 14, 6, 1.2, 2.0),
-    // South: low hurdles to break up the sprint lane.
-    box("cover-block-9", -3, 14.4, 3, 1.2, 2.0),
-    box("cover-low-10", 4, 12, 3, 1, 0.8),
-    // South-east block.
-    box("cover-block-11", 7.5, 16.8, 2, 2, 2.0),
-  ],
-
-  pillars: [
-    // Corner columns: seal the corners.
-    pillar("column-nw", -17.8, -17.8, 2.2, 2.4),
-    pillar("column-ne", 17.8, -17.8, 2.2, 2.4),
-    pillar("column-sw", -17.8, 17.8, 2.2, 2.4),
-    pillar("column-se", 17.8, 17.8, 2.2, 2.4),
-    // Single sight-breakers.
-    pillar("pillar-1", -9.5, -5),
-    pillar("pillar-2", 6.5, -17.3),
-    pillar("pillar-3", 8.5, 12.5),
-    pillar("pillar-4", -2, 6.5),
-    pillar("pillar-5", -2.5, 17.2),
-    pillar("pillar-6", 17.6, -3.7),
-  ],
-
-  // Eleven individual points on open floor. Nobody owns one: the spawn system
-  // hands them out at random each round. They face a mix of directions (along
-  // lanes, across gaps, toward cover), not all toward the middle.
-  spawnPoints: [
-    spawn(1, -11, -17.5, -16, -11),
-    spawn(2, 1, -17.5, 14, -17.5),
-    spawn(3, 12, -17.5, 16, -12),
-    spawn(4, -17.5, -9, -17.5, -17),
-    spawn(5, 18, -8, 18, -15),
-    spawn(6, -8, 17.5, -16, 17.5),
-    spawn(7, 2, 17.5, 2, 12),
-    spawn(8, 12, 17.5, 12, 11),
-    spawn(9, -9.5, -1.5, -12, -4),
-    spawn(10, 7, -5.5, 0, 0),
-    spawn(11, -4.5, 8, 2, 6),
-  ],
-
-  // Contested, never protected: open floor with several ways in and sightlines
-  // from more than one high position.
-  resourceSites: [site(1, 6.5, 10), site(2, 8, 1), site(3, -6, -6)],
-};
+/**
+ * One piece of exposed structural steel from `from` to `to`: an I-beam (flanges
+ * and a web) or a plain rectangular bar. Drawn only; a column that stands on a
+ * floor also carries the solid that stops bodies walking through it.
+ */
+export interface SteelMember {
+  id: string;
+  kind: SteelKind;
+  from: Vec3;
+  to: Vec3;
+  profile: "i" | "box";
+  /** Across the flanges (the wider way) and the section's depth, in metres. */
+  width: number;
+  depth: number;
+  /** For an I column: which way the flanges run (default x). */
+  flangeAlong?: "x" | "z";
+  /** The collision of a column that stands on a floor. */
+  solid?: BoxSolid;
+}
 
 /** Every collidable solid in the layout, stair steps included. */
-export function allSolids(layout: ArenaLayout = ARENA_LAYOUT): Solid[] {
+export function allSolids(layout: ArenaLayout): Solid[] {
   return [
     ...layout.platforms,
+    ...layout.walls,
     ...layout.ramps,
     ...layout.stairs.flatMap(stairsToSteps),
-    ...layout.covers,
     ...layout.pillars,
+    ...layout.hatches.map(hatchLid),
+    ...layout.ladders.map(ladderBody),
+    ...layout.steel.flatMap((member) => (member.solid ? [member.solid] : [])),
   ];
 }

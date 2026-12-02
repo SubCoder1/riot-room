@@ -1,5 +1,7 @@
 import * as THREE from "three";
 
+import { installColorGrade } from "./ColorGrade";
+
 export class Renderer {
   public readonly scene: THREE.Scene;
   public readonly camera: THREE.PerspectiveCamera;
@@ -10,15 +12,18 @@ export class Renderer {
   constructor(container: HTMLElement) {
     this.container = container;
 
+    // The one colour grade, before any material is first drawn.
+    installColorGrade();
+
     // ----------------------------------------
     // SCENE
     // ----------------------------------------
 
     this.scene = new THREE.Scene();
 
-    this.scene.background = new THREE.Color(0x0b1020);
+    this.scene.background = new THREE.Color(0x02040a);
 
-    this.scene.fog = new THREE.Fog(0x0b1020, 35, 90);
+    this.scene.fog = new THREE.Fog(0x02040a, 45, 130);
 
     // ----------------------------------------
     // SIZE
@@ -34,7 +39,7 @@ export class Renderer {
     // CAMERA
     // ----------------------------------------
 
-    this.camera = new THREE.PerspectiveCamera(65, aspect, 0.01, 150);
+    this.camera = new THREE.PerspectiveCamera(65, aspect, 0.01, 220);
 
     this.camera.position.set(0, 1.7, 0);
 
@@ -64,6 +69,9 @@ export class Renderer {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 
     this.renderer.setSize(width, height, false);
+
+    // (Local clipping: the electric puddle is cut by planes round a vent grate.)
+    this.renderer.localClippingEnabled = true;
 
     this.renderer.shadowMap.enabled = true;
 

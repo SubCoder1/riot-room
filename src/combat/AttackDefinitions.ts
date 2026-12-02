@@ -18,6 +18,18 @@ export type AttackId =
   | "flying-light-punch"
   | "flying-heavy-punch";
 
+/**
+ * Anything that can deal damage: a punch, a grenade blast or a fire. Hit events and the
+ * damage pipeline use this, so projectiles share the same health, guard and
+ * damage-number code as melee.
+ */
+export type DamageSourceId =
+  | AttackId
+  | "grenade-blast"
+  | "molotov-fire"
+  | "shutter-crush"
+  | "electric-shock";
+
 export type AttackCategory = "light" | "heavy" | "aerial";
 
 export type HitboxHand = "right" | "left";

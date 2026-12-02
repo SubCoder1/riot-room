@@ -1,4 +1,4 @@
-import type { AttackId } from "./AttackDefinitions";
+import type { AttackId, DamageSourceId } from "./AttackDefinitions";
 
 /**
  * Everything meaningful that happens in combat is reported as an event. The
@@ -19,7 +19,7 @@ export type CombatEvent =
   | {
       type: "hit";
       attackerId: string;
-      attackId: AttackId;
+      attackId: DamageSourceId;
       targetId: string;
       targetName: string;
       hurtbox: string;
@@ -37,7 +37,7 @@ export type CombatEvent =
   | {
       type: "block-failed";
       attackerId: string;
-      attackId: AttackId;
+      attackId: DamageSourceId;
       targetId: string;
       targetName: string;
       reason: "outside-guard" | "rear" | "below-guard" | "vertical";
@@ -54,11 +54,37 @@ export type CombatEvent =
   | {
       type: "guard-reduced";
       attackerId: string;
-      attackId: AttackId;
+      attackId: DamageSourceId;
       targetId: string;
       targetName: string;
       multiplier: number;
     }
+  | {
+      type: "fire-started";
+      zoneId: number;
+      ownerId: string;
+      x: number;
+      y: number;
+      z: number;
+    }
+  | { type: "fire-ended"; zoneId: number }
+  | {
+      type: "explosion";
+      ownerId: string;
+      x: number;
+      y: number;
+      z: number;
+      radius: number;
+    }
+  | {
+      type: "smoke-started";
+      cloudId: number;
+      ownerId: string;
+      x: number;
+      y: number;
+      z: number;
+    }
+  | { type: "smoke-ended"; cloudId: number }
   | { type: "died"; targetId: string; targetName: string }
   | { type: "respawned"; targetId: string; targetName: string };
 
@@ -67,8 +93,17 @@ export type CombatListener = (event: CombatEvent) => void;
 export class CombatEventBus {
   private readonly listeners: CombatListener[] = [];
 
-  public subscribe(listener: CombatListener): void {
+  /** Returns a function that removes the listener again. */
+  public subscribe(listener: CombatListener): () => void {
     this.listeners.push(listener);
+
+    return () => {
+      const at = this.listeners.indexOf(listener);
+
+      if (at >= 0) {
+        this.listeners.splice(at, 1);
+      }
+    };
   }
 
   public emit(event: CombatEvent): void {
