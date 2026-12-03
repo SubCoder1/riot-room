@@ -962,8 +962,20 @@ class Ground {
     z: number,
     shrink = 1,
   ): [number, number] | null {
+    const dx = x - e.x;
+    const dz = z - e.z;
+    // A point farther from the piece's centre than half its box's diagonal
+    // cannot be under it, however it is turned. Most are: this is asked of
+    // every piece for every column of a pile, so the turning is not worked out
+    // for those. (The 1e-9 leaves any case at the very edge to the full test.)
+    const half = ((e.sx * e.sx + e.sy * e.sy + e.sz * e.sz) / 4) * shrink ** 2;
+
+    if (dx * dx + dz * dz > half + 1e-9) {
+      return null;
+    }
+
     const { m, h } = Ground.frame(e, shrink);
-    const s = Ground.span(m, h, x - e.x, z - e.z);
+    const s = Ground.span(m, h, dx, dz);
 
     return s ? [e.y + s[0], e.y + s[1]] : null;
   }

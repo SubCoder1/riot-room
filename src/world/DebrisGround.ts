@@ -79,6 +79,28 @@ export function groundPieces(
     }
   }
 
+  // The rectangle each meshed piece's points lie in, seen from above. Settling
+  // a piece only moves its points down, so the rectangles hold throughout.
+  const spans = new Map<Info, [number, number, number, number]>();
+
+  for (const info of infos) {
+    if (!info.surface) continue;
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+
+    for (const v of info.surface) {
+      minX = Math.min(minX, v.x);
+      maxX = Math.max(maxX, v.x);
+      minZ = Math.min(minZ, v.z);
+      maxZ = Math.max(maxZ, v.z);
+    }
+
+    spans.set(info, [minX, maxX, minZ, maxZ]);
+  }
+
   const supportUnder = (self: Info, x: number, z: number): number => {
     let height = 0;
     // What the piece could rest on: nothing higher than its own lowest point,
@@ -94,6 +116,19 @@ export function groundPieces(
       if (q.top - q.low > 1.3) continue;
 
       if (q.surface) {
+        // None of its points can be within reach: they need not be walked.
+        const [minX, maxX, minZ, maxZ] = spans.get(q)!;
+        const far = reach + 1e-9;
+
+        if (
+          x < minX - far ||
+          x > maxX + far ||
+          z < minZ - far ||
+          z > maxZ + far
+        ) {
+          continue;
+        }
+
         for (const v of q.surface) {
           if (Math.hypot(v.x - x, v.z - z) < reach && v.y <= limit) {
             height = Math.max(height, v.y);
