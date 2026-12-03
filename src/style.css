@@ -652,6 +652,32 @@ canvas {
   color: #e0705a;
 }
 
+/* The frame rate, in the very corner; the objectives sit below it. */
+.perf-readout {
+  position: fixed;
+  left: 24px;
+  top: 10px;
+  display: flex;
+  gap: 14px;
+  font-family: var(--font-ui);
+  font-size: 16px;
+  line-height: 18px;
+  letter-spacing: 0.14em;
+  color: rgba(228, 231, 235, 0.7);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+  pointer-events: none;
+  user-select: none;
+  z-index: 10;
+}
+
+.perf-readout[hidden] {
+  display: none;
+}
+
+.perf-readout:not([hidden]) ~ .objectives {
+  top: 40px;
+}
+
 /* ------------------------------------------------------------------
    The objectives list, left of the screen: a small, quiet panel. A row
    is a circle and a line of text. The current one has an amber circle,
@@ -816,6 +842,15 @@ canvas {
   .objectives {
     top: 16px;
     left: 16px;
+  }
+
+  .perf-readout {
+    left: 16px;
+    top: 4px;
+  }
+
+  .perf-readout:not([hidden]) ~ .objectives {
+    top: 28px;
   }
 }
 

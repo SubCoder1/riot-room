@@ -129,6 +129,7 @@ import { CUTOFF_MARK_ID, ElectricPuddleView } from "../vfx/ElectricPuddleView";
 import { HitFeedback } from "../ui/HitFeedback";
 import { EquippedHud } from "../ui/EquippedHud";
 import { ObjectivesView } from "../ui/ObjectivesView";
+import { PerfReadout } from "../ui/PerfReadout";
 import { OBJECTIVE_ID, ObjectiveLog, OBJECTIVES } from "../mission/Objectives";
 import {
   ContainerState,
@@ -275,6 +276,7 @@ export class Game {
   /** What the mission asks of the player, and the HUD list that shows it. */
   private readonly objectives = new ObjectiveLog(OBJECTIVES);
   private readonly objectivesView: ObjectivesView;
+  private readonly perfReadout: PerfReadout;
   /** The bottom-left cluster: the heart and the equipped item, on one centreline. */
   private readonly hudCluster = document.createElement("div");
 
@@ -814,6 +816,8 @@ export class Game {
       this.utilities,
       (type) => Game.carryMax(type),
     );
+    // (Before the objectives in the page, so they make room for it.)
+    this.perfReadout = new PerfReadout(document.body);
     this.objectivesView = new ObjectivesView(document.body, this.objectives);
 
     // Arms and fists stop at cover and walls instead of sinking into them.
@@ -1021,6 +1025,7 @@ export class Game {
     const elapsedSeconds = (currentTime - this.lastFrameTime) / 1000;
 
     this.lastFrameTime = currentTime;
+    this.perfReadout.frame(currentTime);
 
     /**
      * Prevent a huge physics step if
@@ -4651,6 +4656,7 @@ export class Game {
     this.healthBar.dispose();
     this.equippedHud.dispose();
     this.objectivesView.dispose();
+    this.perfReadout.dispose();
     this.extractionMarker.removeFromParent();
     this.hudCluster.remove();
     this.tubeGlow.dispose();
