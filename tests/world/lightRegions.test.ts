@@ -12,16 +12,18 @@ const lights = nightLights(layout);
 const regions = buildLightRegions(layout, lights);
 
 describe("Room-aware lighting", () => {
-  it("keeps the lights with shadows to eleven (the GPU has 16 texture slots)", () => {
-    // Every light with a shadow map takes a texture slot in each lit material:
-    // one more than this and the roofs (the materials with the most textures)
-    // stop drawing. The sky light is one of the eleven.
+  it("keeps the lights with shadows to ten (the GPU has 16 texture slots)", () => {
+    // Every light with a shadow map takes a texture slot in each lit material,
+    // and so does the lamp texture (see LAMP_DATA in LightRegions): one light
+    // more than this and the roofs (the materials with the most textures) stop
+    // drawing. The sky light is one of the ten. The map already uses all ten:
+    // another needs a slot freed first.
     const lamps = lights.filter((l) => l.castShadow === true).length;
     const drums = (layout.fireDrums ?? []).filter(
       (d) => d.shadow !== false,
     ).length;
 
-    expect(1 + lamps + drums).toBeLessThanOrEqual(11);
+    expect(1 + lamps + drums).toBeLessThanOrEqual(10);
   });
 
   it("gives every lamp without a shadow a region, and none of the others one", () => {

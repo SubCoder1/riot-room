@@ -292,6 +292,14 @@ The scene is a near-black rainy night; light comes from the map's own lamps.
 
 The tuning numbers are at the top of each file.
 
+### How the lamps are lit, and two limits to respect
+
+A lamp without a shadow only lights its own room, its room's doors or, if it is outdoors, the outdoors ([LightRegions.ts](src/world/LightRegions.ts)). The lighting shader loops over the list of the pixel's room and door, and reads the lists and each lamp's values from a small float texture that is rewritten before every frame. Writing the lamps into the shader text one by one made the first load compile shaders for over two minutes, so keep the lamps out of the text.
+
+- **At most 10 lights may cast shadows**, the sky light included (a fire drum counts unless `shadow: false`). A fragment shader has 16 texture slots; every shadow map takes one in every lit material and so does the lamp texture, and the materials with the most maps (the roofs first) now use all 16. An eleventh stops them drawing. The map already uses all ten; `tests/world/lightRegions.test.ts` holds it to that. A new shadow needs another one removed, or a texture slot freed.
+- **It relies on three.js internals**: built-in materials taking their uniforms from `THREE.ShaderLib` (that is how every lit material gets the lamp texture, whose `clone()` returns itself), exact lines in the lighting shader chunks, the scene's `onBeforeRender` running after matrices are updated, three's order of lights (shadow casters first) and the values it hands the shader for point and spot lights. **At every three.js upgrade** run `npm test` (`tests/world/lampLists.test.ts` checks these) and look at the game: lamps, doorways, power switching, flames. A custom `ShaderMaterial` with `lights: true` would not be given the lamp texture.
+- There is room for 128 point lights and 64 spot lights.
+
 ---
 
 ## Training dummy

@@ -13,8 +13,14 @@ import type {
  * the pixel is inside (or beside the door of), and each lamp, tagged with the
  * room it belongs to (or "outdoors"), only lights pixels that are in its room,
  * at its room's doors, or, for an outdoor lamp, not inside any room. Each lamp's
- * test is one comparison of whole numbers: no loops, no arrays, no texture, no
- * extra pass, so it costs next to nothing however many lamps there are.
+ * test is one comparison of whole numbers, with no extra pass.
+ *
+ * The lamps without shadows are lit by one loop for each kind, over the list of
+ * the pixel's room and door; their values and the lists are read from a small
+ * texture (see LAMP_DATA, and there too what this relies on inside three.js and
+ * what it costs in texture slots). Written out lamp by lamp in the shader, as
+ * they once were, they took each lit program some 15 s to compile, over two
+ * minutes in all.
  *
  * A lamp's tag is a tiny change to its `decay` (2 plus a number of 0.0004s: a
  * few per cent dimmer far away, and nothing else reads it). The rooms' boxes
@@ -426,17 +432,102 @@ export function buildLightRegions(
   return { decays, glsl };
 }
 
+/**
+ * The lamps without shadows as the shader reads them: one small texture of
+ * floats, read with texelFetch and addressed as one long row of texels.
+ *
+ * - from `pointAt`: two texels a point lamp, at its place in three's order
+ *   (view position, reach | colour times strength, decay);
+ * - from `spotAt`: four texels a spot lamp (view position, reach | colour,
+ *   decay | direction, cone cosine | penumbra cosine);
+ * - from `pairsAt`: for every (room, door) a pixel can find itself in, one
+ *   texel: where its point lamps' list begins and how long it is, then the same
+ *   for its spot lamps;
+ * - after those: the lists, one lamp's place to a texel.
+ */
+export const LAMP_DATA = {
+  width: 256,
+  /** The rows it starts with; it grows if the lists ever need more. */
+  rows: 16,
+  pointAt: 0,
+  spotAt: 256,
+  pairsAt: 512,
+  /** The most lamps of each kind it has places for. */
+  points: 128,
+  spots: 64,
+} as const;
+
+export const lampTexture = new THREE.DataTexture(
+  new Float32Array(LAMP_DATA.width * LAMP_DATA.rows * 4),
+  LAMP_DATA.width,
+  LAMP_DATA.rows,
+  THREE.RGBAFormat,
+  THREE.FloatType,
+);
+
+// Three gives each program its own clone of every uniform value (see
+// shareLampTexture): all of them must read this one texture.
+(lampTexture as { clone: () => THREE.Texture }).clone = () => lampTexture;
+
+const lampValues = (): Float32Array => lampTexture.image.data as Float32Array;
+
+const LAMP_DATA_GLSL = /* glsl */ `
+uniform highp sampler2D lrLampData;
+vec4 lrData( int at ) { return texelFetch( lrLampData, ivec2( at & ${LAMP_DATA.width - 1}, at >> ${Math.log2(LAMP_DATA.width)} ), 0 ); }`;
+
+/**
+ * Gives every lit material's program the lamp texture.
+ *
+ * THREE.JS INTERNALS RELIED ON (tests/world/lampLists.test.ts checks them;
+ * look at them again at every three.js upgrade):
+ * - built-in materials take their uniforms from THREE.ShaderLib when their
+ *   program is built, so a uniform added there reaches all of them without any
+ *   material being touched;
+ * - those values are cloned (UniformsUtils.clone), a texture by its own
+ *   clone(): the lamp texture's returns itself;
+ * - the text of the chunks lights_pars_begin and lights_fragment_begin, which
+ *   writeChunks edits by looking for exact lines in it;
+ * - the order of three's lights (those with shadows first, otherwise scene
+ *   order) and what it puts in a point and a spot light's uniforms, which
+ *   syncLightLists and writeLamps repeat.
+ *
+ * A ShaderMaterial with `lights: true` would not be given the texture (the game
+ * has none).
+ *
+ * TEXTURE SLOTS: a fragment shader has 16. This texture takes one in every lit
+ * material, and the materials with the most maps now use all 16. So at most TEN
+ * lights may cast shadows, the sky light included: with an eleventh those
+ * materials (the roofs first) stop drawing. tests/world/lightRegions.test.ts
+ * holds the map to that.
+ */
+function shareLampTexture(): void {
+  const library = THREE.ShaderLib as unknown as Record<
+    string,
+    { uniforms: Record<string, { value: unknown }> }
+  >;
+
+  for (const id of [
+    "standard",
+    "physical",
+    "lambert",
+    "phong",
+    "toon",
+    "shadow",
+  ]) {
+    library[id].uniforms.lrLampData = { value: lampTexture };
+  }
+}
+
 const originals: { pars?: string; begin?: string } = {};
 
 /** The regions' shader text (see buildLightRegions), once installed. */
 let regionsGlsl = "";
 
 /**
- * Each region's lamps, as indexes into three's light arrays (see
- * syncLightLists), or null until they are known: then every lamp is asked at
- * every pixel, as before.
+ * Whether the lamp lists have been made (see syncLightLists): until then every
+ * lamp is asked at every pixel by three's own loops.
  */
-let lampLists: { glsl: string; point: string; spot: string } | null = null;
+let listed = false;
 
 /**
  * Writes the regions into the lighting shader chunks every lit material shares.
@@ -445,6 +536,9 @@ let lampLists: { glsl: string; point: string; spot: string } | null = null;
  */
 export function installLightRegions(glsl: string): void {
   regionsGlsl = glsl;
+  // Lists made for other regions are made again.
+  listedSignature = "";
+  shareLampTexture();
   writeChunks();
 }
 
@@ -456,7 +550,7 @@ function writeChunks(): void {
 
   chunks.lights_pars_begin = `${originals.pars}
 ${regionsGlsl}
-${lampLists?.glsl ?? ""}`;
+${LAMP_DATA_GLSL}`;
 
   let begin = originals.begin;
   const locate = "vec3 geometryPosition = - vViewPosition;";
@@ -526,16 +620,16 @@ ${lampLists?.glsl ?? ""}`;
     .split(direct)
     .join(`if ( directLight.visible ) ${direct}`);
 
-  // With the lamp lists known: three's own loops run over the lamps with
-  // shadows only (they come first in its arrays), and the lamps without go
-  // through the lists of this pixel's room and door (see syncLightLists).
+  // With the lamp lists made: three's own loops run over the lamps with
+  // shadows only (they come first in its arrays), and the lamps without are lit
+  // by the loops over the lists of this pixel's room and door (see lampLoop).
   const pointLoop = "for ( int i = 0; i < NUM_POINT_LIGHTS; i ++ ) {";
   const spotLoop = "for ( int i = 0; i < NUM_SPOT_LIGHTS; i ++ ) {";
   const afterPoint = "#if ( NUM_SPOT_LIGHTS > 0 ) && defined( RE_Direct )";
   const afterSpot = "#if ( NUM_SUN_LIGHTS > 0 ) && defined( RE_Direct )";
 
   if (
-    lampLists &&
+    listed &&
     begin.includes(pointLoop) &&
     begin.includes(spotLoop) &&
     begin.includes(afterPoint) &&
@@ -544,8 +638,8 @@ ${lampLists?.glsl ?? ""}`;
     begin = begin
       .replace(pointLoop, "for ( int i = 0; i < NUM_POINT_LIGHT_SHADOWS; i ++ ) {")
       .replace(spotLoop, "for ( int i = 0; i < NUM_SPOT_LIGHT_SHADOWS; i ++ ) {")
-      .replace(afterPoint, `${lampLists.point}\n${afterPoint}`)
-      .replace(afterSpot, `${lampLists.spot}\n${afterSpot}`);
+      .replace(afterPoint, `${lampLoop("P")}\n${afterPoint}`)
+      .replace(afterSpot, `${lampLoop("S")}\n${afterSpot}`);
   }
 
   chunks.lights_fragment_begin = begin;
@@ -556,27 +650,7 @@ function tagOf(decay: number): number {
   return Math.floor((decay - 2) / STEP + 0.5);
 }
 
-/** A list of whole numbers as a shader constant (never empty). */
-function intArray(name: string, values: readonly number[]): string {
-  const items = values.length ? values : [0];
-
-  return `const int ${name}[${items.length}] = int[${items.length}](${items.join(", ")});`;
-}
-
-/** Lists per key as one flat array and the offsets of each key's run in it. */
-function flatLists(name: string, lists: readonly number[][]): string {
-  const offsets = [0];
-  const flat: number[] = [];
-
-  for (const list of lists) {
-    flat.push(...list);
-    offsets.push(flat.length);
-  }
-
-  return `${intArray(name, flat)}\n${intArray(`${name}_AT`, offsets)}`;
-}
-
-/** One kind of lamp's lists (indexes into three's array of that kind). */
+/** One kind of lamp's lists (places in three's order of that kind). */
 interface KindLists {
   /** The lamps asked at every pixel. */
   global: number[];
@@ -590,85 +664,222 @@ interface KindLists {
 
 /**
  * The shader code that lights a pixel with one kind of lamp without shadows
- * (`P`: point, `S`: spot), from its lists: the lamps no region holds (fires,
- * blasts and the flame in hand), the lamps of the pixel's room (outdoors: the
- * outdoor lamps), those of the room whose door it is at, and, at its own
- * room's door, the outdoor lamps. Each lamp is asked exactly what three's own
- * loop asked of every lamp. Every lamp is read at a fixed place in three's
- * array, chosen by a switch on the pixel's room: read at a place worked out
- * while drawing, the array was copied whole for every read.
+ * (`P`: point, `S`: spot): ONE loop over the list of the pixel's room and door
+ * (see writeLists), each lamp read from the lamp texture and asked exactly what
+ * three's own loop asks of a lamp. The text is the same whatever the lamps are,
+ * and holds the lighting calculation once.
  */
-function lampCode(kind: "P" | "S", lists: KindLists): string {
+function lampLoop(kind: "P" | "S"): string {
   const point = kind === "P";
   const type = point ? "PointLight" : "SpotLight";
-  const array = point ? "pointLights" : "spotLights";
   const info = point ? "getPointLightInfo" : "getSpotLightInfo";
   const count = point ? "NUM_POINT_LIGHTS" : "NUM_SPOT_LIGHTS";
   const shadows = point ? "NUM_POINT_LIGHT_SHADOWS" : "NUM_SPOT_LIGHT_SHADOWS";
-  const lamp = (index: number, onlyIf = ""): string => {
-    const body = /* glsl */ `
-			${info}( lrLamp, geometryPosition, directLight );
-			if ( directLight.visible ) directLight.color *= lrAllow( lrLamp.decay, lrInRoom, lrAtDoor, lrLamp.position );
-			directLight.visible = directLight.visible && directLight.color != vec3( 0.0 );
-			if ( directLight.visible ) RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );`;
-
-    return /* glsl */ `
-			lrLamp = ${array}[ ${index} ];
-			${onlyIf ? `if ( ${onlyIf} ) {${body}\n\t\t\t}` : body}`;
-  };
-  const cases = (
-    on: string,
-    lists: number[][],
-    keyOf: (i: number) => number,
-    onlyIf: (key: number) => string = () => "",
-  ): string => {
-    const filled = lists
-      .map((list, i) => ({ key: keyOf(i), list }))
-      .filter((c) => c.list.length > 0);
-
-    if (filled.length === 0) {
-      return "";
-    }
-
-    return /* glsl */ `
-		switch ( ${on} ) {${filled
-      .map(
-        (c) => `
-			case ${c.key}: {${c.list.map((index) => lamp(index, onlyIf(c.key))).join("")}
-			} break;`,
-      )
-      .join("")}
-			default: break;
-		}`;
-  };
+  const base = point ? LAMP_DATA.pointAt : LAMP_DATA.spotAt;
+  const stride = point ? 2 : 4;
+  const cone = point
+    ? ""
+    : /* glsl */ `
+			vec4 lrC = lrData( lrAt + 2 );
+			lrLamp.direction = lrC.xyz;
+			lrLamp.coneCos = lrC.w;
+			lrLamp.penumbraCos = lrData( lrAt + 3 ).x;`;
 
   return /* glsl */ `
 #if ( ${count} > ${shadows} ) && defined( RE_Direct )
 	{
+		ivec2 lrRun = ivec2( lrData( ${LAMP_DATA.pairsAt} + ( lrInRoom + 1 ) * ( LR_ROOMS + 1 ) + lrAtDoor + 1 ).${point ? "xy" : "zw"} );
 		${type} lrLamp;
-		${lists.global.map((index) => lamp(index)).join("")}
-		${cases("lrInRoom", lists.rooms, (i) => i - 1)}
-		if ( lrAtDoor >= 0 && lrAtDoor != lrInRoom ) {
-			${cases(
-        "lrAtDoor",
-        lists.doors,
-        (i) => i,
-        // (A roof lamp of that room lighting this, its upper level, was asked
-        // with this room's own lamps.)
-        (door) =>
-          `!( lrInRoom >= 0 && UP_OF[ ${door} ] == lrInRoom && ( ( vec4( lrLamp.position, 1.0 ) - viewMatrix[ 3 ] ) * viewMatrix ).y > 8.0 )`,
-      )}
-		}
-		if ( lrAtDoor >= 0 && lrAtDoor == lrInRoom ) {
-			${lists.outdoors.map((index) => lamp(index)).join("")}
+		for ( int lrK = 0; lrK < lrRun.y; lrK ++ ) {
+			int lrAt = ${base} + ${stride} * int( lrData( lrRun.x + lrK ).x );
+			vec4 lrA = lrData( lrAt );
+			vec3 lrTo = lrA.xyz - geometryPosition;
+			// (Past its reach a lamp gives nothing: nothing more of it is read.)
+			if ( lrA.w > 0.0 && dot( lrTo, lrTo ) >= lrA.w * lrA.w ) continue;
+			vec4 lrB = lrData( lrAt + 1 );
+			// (Nor of one that is off, or may not light this pixel.)
+			if ( lrB.rgb == vec3( 0.0 ) || lrAllow( lrB.w, lrInRoom, lrAtDoor, lrA.xyz ) == 0.0 ) continue;
+			lrLamp.position = lrA.xyz;
+			lrLamp.distance = lrA.w;
+			lrLamp.color = lrB.rgb;
+			lrLamp.decay = lrB.w;${cone}
+			${info}( lrLamp, geometryPosition, directLight );
+			if ( directLight.visible ) RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
 		}
 	}
 #endif`;
 }
 
+/** The lamps the texture is filled for, by their places in three's order. */
+let ordered: Record<"P" | "S", THREE.Light[]> = { P: [], S: [] };
+const viewAt = new THREE.Vector3();
+const aim = new THREE.Vector3();
+const tint = new THREE.Color();
+
+/**
+ * Writes each lamp without a shadow into the lamp texture as three hands a
+ * lamp to the shader, for this camera: place and direction in view space,
+ * colour times strength. (Three does the same sums in WebGLLights.)
+ */
+function writeLamps(camera: THREE.Camera): void {
+  const view = camera.matrixWorldInverse;
+  const data = lampValues();
+
+  ordered.P.forEach((light, i) => {
+    if (light.castShadow) {
+      return;
+    }
+
+    const lamp = light as THREE.PointLight;
+    const at = (LAMP_DATA.pointAt + 2 * i) * 4;
+
+    viewAt.setFromMatrixPosition(lamp.matrixWorld).applyMatrix4(view);
+    tint.copy(lamp.color).multiplyScalar(lamp.intensity);
+    data.set([viewAt.x, viewAt.y, viewAt.z, lamp.distance], at);
+    data.set([tint.r, tint.g, tint.b, lamp.decay], at + 4);
+  });
+
+  ordered.S.forEach((light, i) => {
+    if (light.castShadow) {
+      return;
+    }
+
+    const lamp = light as THREE.SpotLight;
+    const at = (LAMP_DATA.spotAt + 4 * i) * 4;
+
+    viewAt.setFromMatrixPosition(lamp.matrixWorld).applyMatrix4(view);
+    tint.copy(lamp.color).multiplyScalar(lamp.intensity);
+    data.set([viewAt.x, viewAt.y, viewAt.z, lamp.distance], at);
+    data.set([tint.r, tint.g, tint.b, lamp.decay], at + 4);
+    viewAt.setFromMatrixPosition(lamp.matrixWorld);
+    aim.setFromMatrixPosition(lamp.target.matrixWorld);
+    viewAt.sub(aim).transformDirection(view);
+    data.set([viewAt.x, viewAt.y, viewAt.z, Math.cos(lamp.angle)], at + 8);
+    data[at + 12] = Math.cos(lamp.angle * (1 - lamp.penumbra));
+  });
+
+  // The whole texture goes up (it is small): sending only the lamps' rows
+  // would leave the lists behind if the browser ever made the texture anew
+  // (a lost and restored graphics context).
+  lampTexture.needsUpdate = true;
+}
+
+/** The scenes whose lamps are written before each frame. */
+const filled = new WeakSet<THREE.Scene>();
+
+/** Has the lamps written each time `scene` is about to be drawn, for its camera. */
+function fillBeforeDrawing(scene: THREE.Object3D): void {
+  const target = scene as THREE.Scene;
+
+  if (!target.isScene || filled.has(target)) {
+    return;
+  }
+
+  filled.add(target);
+
+  const before = target.onBeforeRender;
+
+  target.onBeforeRender = (...args) => {
+    before.apply(target, args);
+    writeLamps(args[2]);
+  };
+}
+
+/** Makes the texture tall enough to hold `texels` of them. */
+function holdTexels(texels: number): void {
+  const rows = Math.ceil(texels / LAMP_DATA.width);
+
+  if (rows <= lampTexture.image.height) {
+    return;
+  }
+
+  const height = rows + 8;
+  const data = new Float32Array(LAMP_DATA.width * height * 4);
+
+  data.set(lampValues());
+  // (Three makes its texture again at the new size.)
+  lampTexture.dispose();
+  lampTexture.image = { data, width: LAMP_DATA.width, height };
+}
+
+/**
+ * Writes into the lamp texture, for every (room, door) a pixel can find itself
+ * in, which lamps it asks, in order: the lamps asked everywhere, those of its
+ * room (outdoors: the outdoor lamps), those of the room whose door it is at,
+ * and, at its own room's door, the outdoor lamps.
+ */
+function writeLists(made: Record<"P" | "S", KindLists>): void {
+  if (
+    ordered.P.length > LAMP_DATA.points ||
+    ordered.S.length > LAMP_DATA.spots
+  ) {
+    throw new Error("More lamps than the lamp texture has places for.");
+  }
+
+  const side = regionCount + 1;
+  const first = LAMP_DATA.pairsAt + side * side;
+  const pairs: number[] = [];
+  const entries: number[] = [];
+  // Where each list already written starts: most rooms and doors share one.
+  const seen = new Map<string, number>();
+  const at = new THREE.Vector3();
+  const run = (indexes: number[]): number => {
+    const key = indexes.join(",");
+    let start = seen.get(key);
+
+    if (start === undefined) {
+      start = first + entries.length;
+      entries.push(...indexes);
+      seen.set(key, start);
+    }
+
+    return start;
+  };
+
+  for (let inRoom = -1; inRoom < regionCount; inRoom++) {
+    for (let atDoor = -1; atDoor < regionCount; atDoor++) {
+      for (const kind of ["P", "S"] as const) {
+        const lists = made[kind];
+        const asked = [...lists.global, ...(lists.rooms[inRoom + 1] ?? [])];
+
+        if (atDoor >= 0 && atDoor !== inRoom) {
+          for (const index of lists.doors[atDoor] ?? []) {
+            // (A roof lamp of that room lighting this, its upper level, was
+            // asked with this room's own lamps.)
+            const roofAsked =
+              inRoom >= 0 &&
+              regionUpOf[atDoor] === inRoom &&
+              ordered[kind][index].getWorldPosition(at).y > 8;
+
+            if (!roofAsked) {
+              asked.push(index);
+            }
+          }
+        }
+
+        if (atDoor >= 0 && atDoor === inRoom) {
+          asked.push(...lists.outdoors);
+        }
+
+        pairs.push(run(asked), asked.length);
+      }
+    }
+  }
+
+  holdTexels(first + entries.length);
+
+  const data = lampValues();
+
+  data.fill(0, LAMP_DATA.pairsAt * 4);
+  data.set(pairs, LAMP_DATA.pairsAt * 4);
+  entries.forEach((index, k) => {
+    data[(first + k) * 4] = index;
+  });
+  lampTexture.needsUpdate = true;
+}
+
 /** The lamps the lists were last made for (see syncLightLists). */
 let listedSignature = "";
-let listsVersion = 0;
 let knownLights: THREE.Light[] | null = null;
 let framesSinceSearch = 0;
 const worldPosition = new THREE.Vector3();
@@ -711,15 +922,17 @@ function shown(object: THREE.Object3D): boolean {
 }
 
 /**
- * Makes the lamp lists for the lights in `scene` as three will draw them: the
- * shown point and spot lights in scene order, those with shadows first. Call
- * it before a frame is drawn (and before shaders are compiled): it costs next
- * to nothing when nothing changed. If the lights change (one shown, hidden,
- * added or retagged), the lists are made again; programs already built with
- * the same counts of lights are rebuilt (their materials get a new define), as
- * a program with old lists would light with the wrong lamps.
+ * Makes the lamp lists for the lights in `scene` as three will draw them (the
+ * shown point and spot lights in scene order, those with shadows first) and has
+ * the lamps' values written before each frame of it. Call it before a frame is
+ * drawn (and before shaders are compiled): it costs next to nothing when
+ * nothing changed. If the lights change (one shown, hidden, added or retagged),
+ * the lists are written into the lamp texture again; the shaders loop over
+ * whatever it holds, so nothing is compiled again for it.
  */
 export function syncLightLists(scene: THREE.Object3D): void {
+  fillBeforeDrawing(scene);
+
   // (The lamps are found once, and looked for again now and then in case one
   // was added: the game keeps a fixed set, at no strength when not lit.)
   if (!knownLights || framesSinceSearch++ >= 120) {
@@ -752,6 +965,8 @@ export function syncLightLists(scene: THREE.Object3D): void {
       ...lists[kind].filter((l) => !l.castShadow),
     ];
   }
+
+  ordered = lists;
 
   // A lamp is listed by its room only if its tag is the one the layout gave
   // it (a moving light is retagged every frame: it is asked everywhere).
@@ -791,7 +1006,6 @@ export function syncLightLists(scene: THREE.Object3D): void {
 
   placedAt.clear();
 
-  const glsl: string[] = [];
   const made: Record<"P" | "S", KindLists> = {
     P: { global: [], rooms: [], doors: [], outdoors: [] },
     S: { global: [], rooms: [], doors: [], outdoors: [] },
@@ -871,38 +1085,15 @@ export function syncLightLists(scene: THREE.Object3D): void {
       }
     });
 
-    // (The lists as constants too, unused by the code: a check can read them
-    // from a built shader.)
-    glsl.push(
-      flatLists(`LR_${kind}G`, [global]),
-      flatLists(`LR_${kind}R`, rooms),
-      flatLists(`LR_${kind}D`, doors),
-      flatLists(`LR_${kind}O`, [outdoors]),
-    );
     made[kind] = { global, rooms, doors, outdoors };
   }
 
-  const rebuilt = listedSignature !== "";
-
   listedSignature = signature;
-  listsVersion++;
-  lampLists = {
-    glsl: glsl.join("\n"),
-    point: lampCode("P", made.P),
-    spot: lampCode("S", made.S),
-  };
-  writeChunks();
+  writeLists(made);
 
-  // Programs already built for these counts of lights hold the old lists:
-  // their materials get a new define, so they are built again.
-  if (rebuilt) {
-    scene.traverse((o) => {
-      const material = (o as THREE.Mesh).material;
-
-      for (const m of Array.isArray(material) ? material : material ? [material] : []) {
-        m.defines = { ...(m.defines ?? {}), LR_LISTS: listsVersion };
-        m.needsUpdate = true;
-      }
-    });
+  // The first time, three's loops give way to the loops over the lists.
+  if (!listed) {
+    listed = true;
+    writeChunks();
   }
 }

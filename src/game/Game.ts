@@ -1958,7 +1958,8 @@ export class Game {
     });
 
     this.renderer.camera.updateMatrixWorld(true);
-    // The lamp lists before any shader is built (they are written into them).
+    // The lamp lists before any shader is built (the shaders are written to
+    // loop over them once they are made).
     syncLightLists(scene);
     performance.mark("rr:warmup-compile-start");
     await this.renderer.renderer.compileAsync(scene, this.renderer.camera);
