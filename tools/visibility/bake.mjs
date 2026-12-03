@@ -4,11 +4,12 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { formatData } from "./format.mjs";
 import { gitHead, ROOT, withGame } from "./harness.mjs";
 
 await withGame("bake.log", async ({ step, load, say, outDir }) => {
   await step("bake", `__v5e.bake(${JSON.stringify(gitHead())}).then(r => (window.__baked = r.data, r.report.join(" | ")))`);
-  const text = await step("export", "JSON.stringify(window.__baked)");
+  const text = formatData(JSON.parse(await step("export", "JSON.stringify(window.__baked)")));
   for (const file of [path.join(ROOT, "public/visibility/rooms.json"), path.join(outDir, "visibility/rooms.json")]) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, text);
