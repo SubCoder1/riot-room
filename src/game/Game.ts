@@ -99,13 +99,13 @@ import { assignSpawns } from "../world/SpawnSystem";
 import { Character } from "../character/Character";
 import type { CharacterMovementState } from "../character/Character";
 import { CHARACTER_ASSET_PATH } from "../character/CharacterConfig";
+import { AimedHand } from "../combat/AimedHand";
 import { CharacterRig } from "../combat/CharacterRig";
 import { CombatDebug } from "../combat/CombatDebug";
 import { logCombatEvent } from "../combat/CombatLog";
 import { CombatSystem } from "../combat/CombatSystem";
 import { PlayerCombatant } from "../combat/PlayerCombatant";
 import { ProjectileSystem, PROFILES } from "../combat/Projectiles";
-import { THROW_CONFIG } from "../combat/ThrowConfig";
 import {
   FireSystem,
   fireAge,
@@ -117,6 +117,7 @@ import { FuelHazard } from "../combat/FuelHazard";
 import { SmokeSystem } from "../combat/Smoke";
 import { canPerceive } from "../combat/Awareness";
 import {
+  aimThrow,
   perimeterClearFraction,
   traceThrowPath,
   type ThrowBounds,
@@ -469,6 +470,7 @@ export class Game {
   /** The container round each component lying in the open (by pickup id): its reach is from the container's side. */
   private readonly missionReach = new Map<string, ReturnType<typeof slotBox>>();
   private readonly throwOrigin = new THREE.Vector3();
+  private readonly aimedHand = new AimedHand();
   /**
    * The glow of a lit Molotov in hand: one warm light that follows the flame.
    * It is always in the scene (at no strength when nothing burns), so lighting
@@ -509,7 +511,6 @@ export class Game {
   private readonly throwDirection = new THREE.Vector3();
   private readonly throwCameraDirection = new THREE.Vector3();
   private readonly throwTarget = new THREE.Vector3();
-  private readonly throwProbe = new THREE.Vector3();
   private readonly explosionPoint = new THREE.Vector3();
 
   private previousF6 = false;
@@ -3287,6 +3288,26 @@ export class Game {
       return false;
     }
 
+    // An aimed throw leaves from where its line was drawn from, not from
+    // where the swing has carried the hand by the release.
+    let aimed = this.throwStance.isAiming;
+
+    if (aimed) {
+      this.aimedHand.remember(
+        this.throwOrigin,
+        eye,
+        this.player.yaw,
+        this.player.pitch,
+      );
+    } else {
+      aimed = this.aimedHand.recall(
+        this.throwOrigin,
+        eye,
+        this.player.yaw,
+        this.player.pitch,
+      );
+    }
+
     // Never start behind scenery: standing right up to a wall puts the hand
     // beyond it, so the throw leaves from the last clear point on the way
     // from the eye to the hand.
@@ -3307,15 +3328,7 @@ export class Game {
       this.throwOrigin.copy(camera.position).addScaledVector(aim, 0.35);
     }
 
-    const converge = THROW_CONFIG.THROW_CONVERGE_DISTANCE;
-
-    this.throwProbe.copy(eye).addScaledVector(aim, converge);
-
-    const clear = this.throwWorld.clearFraction(eye, this.throwProbe);
-    const distance = THREE.MathUtils.clamp(clear * converge, 6, converge);
-
-    this.throwTarget.copy(eye).addScaledVector(aim, distance);
-
+    aimThrow(aimed, eye, aim, this.throwWorld, this.throwTarget);
     this.throwDirection.subVectors(this.throwTarget, this.throwOrigin);
 
     if (this.throwDirection.lengthSq() < 1e-6) {
@@ -3522,6 +3535,14 @@ export class Game {
           this.utilities.select("FISTS");
         }
       }
+    }
+
+    // (Once neither aimed nor on its way, the next throw is a fresh one.)
+    if (
+      !this.throwStance.isAiming &&
+      this.throwStance.state !== "THROW_THROWING"
+    ) {
+      this.aimedHand.forget();
     }
 
     // The aim line (local only), from the same numbers the

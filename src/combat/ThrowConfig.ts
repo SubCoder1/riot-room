@@ -11,11 +11,14 @@ export const THROW_CONFIG = {
   /** At most this many throwables are in the air at once (the oldest is dropped). */
   THROW_MAX_ACTIVE: 16,
   /**
-   * The throw is aimed at the point on the crosshair line this far away (or
-   * where the line meets scenery), so the item leaves the hand but heads for
-   * the crosshair instead of travelling parallel to it.
+   * The throw heads for the point on the line of sight this far away, so the
+   * item leaves the hand but closes on that line instead of travelling beside
+   * it. A quick throw (the crosshair shows) heads instead for where that line
+   * meets scenery, if sooner, though never nearer than the second figure.
+   * See `aimThrow`.
    */
   THROW_CONVERGE_DISTANCE: 30,
+  THROW_CONVERGE_NEAREST: 6,
 
   /** Share of the speed straight into a surface that is kept on a bounce... */
   THROW_BOUNCE_RESTITUTION: 0.35,

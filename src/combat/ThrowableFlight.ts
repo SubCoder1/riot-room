@@ -76,6 +76,40 @@ export interface ThrowBody {
   profile?: FlightProfile;
 }
 
+/**
+ * Puts in `out` the point a throw heads for, from an `eye` looking along the
+ * unit vector `look`.
+ *
+ * An aimed throw: a fixed way off along the look, so its line glides as the
+ * look does. (It used to head for whatever the middle of the screen was on:
+ * a hair onto the brick at a hole's edge, 6 m off; a hair past it, 20 m; and
+ * the line leapt a hand's width each time. No crosshair shows while aiming.)
+ * A quick throw: what the crosshair is on, so it goes to what is looked at.
+ */
+export function aimThrow(
+  aimed: boolean,
+  eye: THREE.Vector3,
+  look: THREE.Vector3,
+  world: ThrowWorld,
+  out: THREE.Vector3,
+): THREE.Vector3 {
+  const far = THROW_CONFIG.THROW_CONVERGE_DISTANCE;
+
+  out.copy(eye).addScaledVector(look, far);
+
+  if (aimed) {
+    return out;
+  }
+
+  const distance = THREE.MathUtils.clamp(
+    world.clearFraction(eye, out) * far,
+    THROW_CONFIG.THROW_CONVERGE_NEAREST,
+    far,
+  );
+
+  return out.copy(eye).addScaledVector(look, distance);
+}
+
 /** Sets a throwable flying from `origin` along the unit vector `direction`. */
 export function launchThrowable(
   body: ThrowBody,

@@ -77,6 +77,13 @@ export interface BoxSolid {
    * solid.
    */
   frame?: FramePart[];
+  /**
+   * For the same lines: its edges are met exactly. A line is otherwise tested
+   * every 10 cm, and slips across a corner cut shorter than that: a bottle
+   * thrown past the ragged edge of a break went through the brick. (Dearer, so
+   * only where a hole invites such throws.)
+   */
+  sharp?: boolean;
   minX: number;
   maxX: number;
   minZ: number;

@@ -324,7 +324,14 @@ export class ProjectileSystem {
       item.position.copy(point);
       item.position.y = floorY + 0.002;
     } else {
-      item.position.copy(point).addScaledVector(normal, radius + 0.01);
+      // Only as far as there is room: among ragged edges (broken brickwork)
+      // the next one stands closer than that, and a thing shoved inside it
+      // rattles there, going nowhere.
+      this.probe.copy(point).addScaledVector(normal, radius + 0.01);
+
+      const room = this.world.clearFraction(point, this.probe);
+
+      item.position.lerpVectors(point, this.probe, room < 1 ? room * 0.5 : 1);
     }
 
     this.fall(item);

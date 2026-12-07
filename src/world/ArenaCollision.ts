@@ -100,6 +100,52 @@ function distanceToRect(
   return Math.hypot(dx, dz);
 }
 
+/** Where along A to B (0 to 1) the line first enters a box: 1 if it does not. */
+function entry(
+  ax: number,
+  ay: number,
+  az: number,
+  bx: number,
+  by: number,
+  bz: number,
+  minX: number,
+  maxX: number,
+  minY: number,
+  maxY: number,
+  minZ: number,
+  maxZ: number,
+): number {
+  let from = 0;
+  let to = 1;
+
+  for (let axis = 0; axis < 3; axis++) {
+    const a = axis === 0 ? ax : axis === 1 ? ay : az;
+    const d = (axis === 0 ? bx : axis === 1 ? by : bz) - a;
+    const low = axis === 0 ? minX : axis === 1 ? minY : minZ;
+    const high = axis === 0 ? maxX : axis === 1 ? maxY : maxZ;
+
+    if (d === 0) {
+      if (a < low || a > high) {
+        return 1;
+      }
+
+      continue;
+    }
+
+    const near = ((d > 0 ? low : high) - a) / d;
+    const far = ((d > 0 ? high : low) - a) / d;
+
+    from = Math.max(from, near);
+    to = Math.min(to, far);
+
+    if (from > to) {
+      return 1;
+    }
+  }
+
+  return from;
+}
+
 function rampHeightAt(ramp: RampSolid, x: number, z: number): number {
   const cx = Math.min(Math.max(x, ramp.minX), ramp.maxX);
   const cz = Math.min(Math.max(z, ramp.minZ), ramp.maxZ);
@@ -137,6 +183,9 @@ export class ArenaCollision {
   /** The same, sorted into the cells they cover (a point test looks in one cell). */
   private readonly shotCells = new Map<number, BoxSolid[]>();
 
+  /** Boxes whose edges a line meets exactly (see `BoxSolid.sharp`). */
+  private readonly sharp: readonly BoxSolid[];
+
   /** Solids that are open (a hatch that has been opened): they are not there. */
   private readonly opened = new Set<Solid>();
 
@@ -173,6 +222,9 @@ export class ArenaCollision {
 
   constructor(layout: ArenaLayout = ARENA_LAYOUT) {
     this.solids = allSolids(layout);
+    this.sharp = this.solids.filter(
+      (s): s is BoxSolid => s.kind === "box" && s.sharp === true,
+    );
     this.sunken = { sunkenFloors: layout.sunkenFloors ?? [] };
     this.shotSolids = layout.shotSolids ?? [];
 
@@ -1173,6 +1225,102 @@ export class ArenaCollision {
    * solid it meets. Used to stop arms and fists at walls.
    */
   public segmentClearFraction(
+    ax: number,
+    ay: number,
+    az: number,
+    bx: number,
+    by: number,
+    bz: number,
+  ): number {
+    return Math.min(
+      this.sampledClearFraction(ax, ay, az, bx, by, bz),
+      this.sharpClearFraction(ax, ay, az, bx, by, bz),
+    );
+  }
+
+  /**
+   * The same for the boxes met exactly: how far the line gets before the first
+   * face of one (a millimetre short of it, so the point it stops at is clear).
+   */
+  private sharpClearFraction(
+    ax: number,
+    ay: number,
+    az: number,
+    bx: number,
+    by: number,
+    bz: number,
+  ): number {
+    let first = 1;
+
+    for (let k = 0; k < this.sharp.length; k++) {
+      const solid = this.sharp[k];
+
+      if (
+        this.opened.has(solid) ||
+        Math.max(ax, bx) < solid.minX ||
+        Math.min(ax, bx) > solid.maxX ||
+        Math.max(az, bz) < solid.minZ ||
+        Math.min(az, bz) > solid.maxZ
+      ) {
+        continue;
+      }
+
+      const frame = solid.frame;
+
+      if (!frame) {
+        first = Math.min(
+          first,
+          entry(
+            ax,
+            ay,
+            az,
+            bx,
+            by,
+            bz,
+            solid.minX,
+            solid.maxX,
+            solid.bottom ?? 0,
+            // (Its top grazed by 2 cm is clear, as for the sampled test.)
+            solid.height - 0.02,
+            solid.minZ,
+            solid.maxZ,
+          ),
+        );
+
+        continue;
+      }
+
+      for (let p = 0; p < frame.length; p++) {
+        const part = frame[p];
+
+        first = Math.min(
+          first,
+          entry(
+            ax,
+            ay,
+            az,
+            bx,
+            by,
+            bz,
+            part.minX,
+            part.maxX,
+            part.minY,
+            part.maxY,
+            part.minZ,
+            part.maxZ,
+          ),
+        );
+      }
+    }
+
+    if (first >= 1) {
+      return 1;
+    }
+
+    return Math.max(0, first - 0.001 / Math.hypot(bx - ax, by - ay, bz - az));
+  }
+
+  private sampledClearFraction(
     ax: number,
     ay: number,
     az: number,
