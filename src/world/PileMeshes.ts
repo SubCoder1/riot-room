@@ -25,6 +25,8 @@ import {
   WEAR_WOOD,
   weather,
 } from "./materials/SurfaceWear";
+import { castMaterial, masonryMaterial } from "./materials/MasonryMaterial";
+import { masonrySource, paintMasonry } from "./MasonryGeometry";
 
 /**
  * Draws the piles of building material and the dirt on the floors: four merged
@@ -638,6 +640,20 @@ function placed(
     colors[i * 3 + 2] = shade.b;
   }
 
+  if (element.finish) {
+    // Masonry has its own colours, and each piece its own patch of grain.
+    colors.set(paintMasonry(element, geometry, baseY));
+    geometry.deleteAttribute("aMark");
+
+    const uv = geometry.getAttribute("uv");
+    const u = noise3(element.x, element.y, element.z, 31);
+    const v = noise3(element.z, element.x, element.y, 32);
+
+    for (let i = 0; i < uv.count; i++) {
+      uv.setXY(i, uv.getX(i) + u, uv.getY(i) + v);
+    }
+  }
+
   geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
 
   // What it is and its box, for the weathering: the position within the piece
@@ -827,6 +843,9 @@ export function createPiles(layout: ArenaLayout): THREE.Group {
     return tiny && element.shape === "plank" ? "splinter" : element.shape;
   };
 
+  // (Masonry's shapes, made as pieces ask for them.)
+  const masonry = new Map<string, THREE.BufferGeometry>();
+
   group.name = "BuildingMaterial";
 
   /**
@@ -848,8 +867,17 @@ export function createPiles(layout: ArenaLayout): THREE.Group {
     for (const pile of piles) {
       for (const element of pile.elements) {
         const key = sourceOf(element, !pile.animated);
-        const shape =
+        const plain =
           key === "chunk" || key === "pipe" || key === "cable" ? key : "piece";
+        // (Masonry: bricks, mortar and grit share the coarse grain; concrete,
+        // sand and sackcloth the finer one.)
+        const shape = !element.finish
+          ? plain
+          : element.finish === "clay" ||
+              element.finish === "mortar" ||
+              element.finish === "dust"
+            ? "masonry"
+            : "cast";
         const where = tile
           ? `@${Math.floor((pile.x + element.x) / tile)},${Math.floor((pile.z + element.z) / tile)}`
           : "";
@@ -857,7 +885,7 @@ export function createPiles(layout: ArenaLayout): THREE.Group {
         (parts[shape + where] ??= []).push(
           placed(
             pile.kind,
-            sources[key],
+            element.finish ? masonrySource(element, masonry) : sources[key],
             element,
             pile.baseY,
             pile.x,
@@ -882,15 +910,21 @@ export function createPiles(layout: ArenaLayout): THREE.Group {
         part.dispose();
       }
 
+      const materials: Record<string, THREE.Material> = {
+        piece: pieceMaterial,
+        chunk: rubbleMaterial,
+        pipe: pipeMaterial,
+        cable: cableMaterial,
+      };
+
+      // (Masonry's are made only when something is made of it.)
       const mesh = new THREE.Mesh(
         merged,
-        shape === "chunk"
-          ? rubbleMaterial
-          : shape === "pipe"
-            ? pipeMaterial
-            : shape === "cable"
-              ? cableMaterial
-              : pieceMaterial,
+        shape === "masonry"
+          ? masonryMaterial()
+          : shape === "cast"
+            ? castMaterial()
+            : materials[shape],
       );
 
       mesh.name = `${label}-${part}`;
@@ -916,7 +950,7 @@ export function createPiles(layout: ArenaLayout): THREE.Group {
     group.add(own);
   }
 
-  for (const source of Object.values(sources)) {
+  for (const source of [...Object.values(sources), ...masonry.values()]) {
     source.dispose();
   }
 

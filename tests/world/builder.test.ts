@@ -33,12 +33,18 @@ describe("Arena meshes", () => {
   const drawnPlatforms = ARENA_LAYOUT.platforms.filter((p) => !p.hidden);
   /**
    * Which merged mesh a piece is drawn in: bags, bricks, boards, rocks and
-   * slabs share one material and one mesh; chunks, pipes and cables have theirs.
+   * slabs share one material and one mesh; chunks, pipes and cables have theirs,
+   * and so does masonry seen close (cast concrete apart from the rest).
    */
-  const drawnAs = (e: { shape: string }): string =>
-    e.shape === "chunk" || e.shape === "pipe" || e.shape === "cable"
+  const drawnAs = (e: { shape: string; finish?: string }): string => {
+    if (e.finish) {
+      return ["clay", "mortar", "dust"].includes(e.finish) ? "masonry" : "cast";
+    }
+
+    return e.shape === "chunk" || e.shape === "pipe" || e.shape === "cable"
       ? e.shape
       : "piece";
+  };
   // The piles are merged meshes, one for each of those in each square of the
   // map (PILE_TILE) a piece stands in. A pile the game animates (a generator)
   // has its own meshes: one for each of those, not cut into squares.
@@ -113,8 +119,9 @@ describe("Arena meshes", () => {
         broken + // a geometry per piece of broken concrete
         CEILING_SLAB_MESHES, // the wooden slab's merged parts
     );
-    // ...plus the two piece materials and the one for the floor marks.
-    expect(materials.size).toBeLessThanOrEqual(42);
+    // ...plus the two piece materials and the one for the floor marks, and the
+    // two grains of the masonry seen close (clay, cast concrete).
+    expect(materials.size).toBeLessThanOrEqual(44);
   });
 
   it("floors (and only floors) are concrete, from a few shared materials and textures", () => {

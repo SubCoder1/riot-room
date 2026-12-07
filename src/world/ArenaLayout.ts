@@ -419,6 +419,17 @@ export interface PileElement {
   rz: number;
   /** 0xRRGGBB, a little different for every piece. */
   color: number;
+  /**
+   * Set for masonry seen close (see MasonryGeometry): a worn brick, its bed of
+   * mortar, a block of cast concrete, a broken-off fragment of it, a drift of
+   * grit, a heap of sand and cement, or a sack of cement (long along x;
+   * `broken` 2: burst at its far end).
+   */
+  finish?: "clay" | "mortar" | "stone" | "fragment" | "dust" | "heap" | "sack";
+  /** Which ends along z are snapped off: 1 the near, 2 the far, 3 both. */
+  broken?: number;
+  /** A brick built into a wall: shaded where it goes back into its joints. */
+  laid?: boolean;
 }
 
 /**
