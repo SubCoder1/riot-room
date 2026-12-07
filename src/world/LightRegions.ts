@@ -49,6 +49,14 @@ const WALL = 0.12;
 /** The Ruins' walls (the north wing's slab on its west, the pit walls) have their faces outside its room box: its regions reach out past them. */
 const wallOf = (room: RoomDefinition): number =>
   room.id === "room-server" ? -0.35 : WALL;
+/**
+ * Up on its walkway level the Ruins' walls stand just inside the room box
+ * (0.3 m thick, from the bound inward). Its upper boxes begin just short of
+ * their inner faces: reaching further out let the lamps inside light the dock's
+ * floor and the wall ends along the front, a bright line through a solid wall.
+ */
+const upperWallOf = (room: RoomDefinition): number =>
+  room.id === "room-server" ? 0.27 : WALL;
 /** Lamps whose light is meant to cross a wall (a glass cover over a room). */
 const THROUGH_GLASS = new Set(["halogen-wall-storage", "halogen-roof-east"]);
 
@@ -77,13 +85,13 @@ const floorOf = (room: RoomDefinition): number =>
  * Rooms of two levels with a floor between them: a lamp down below must not
  * light the level above through it, nor one up above the level below. A shadowless
  * lamp lights whatever faces it inside its region, solid floor or not, so such
- * a room is two regions, split at this height (the middle of its upper
- * floor's thickness: the underside of the floor belongs to the lower level,
- * its top to the upper). The Ruins: its lower floor (y 0) lies under the
- * walkway (a slab 0.5 m thick at y 3.5 to 4), and the lamps in the pit lit the
- * walls, crates and ceiling of the walkway level through it.
+ * a room is two regions, split at this height (just under the top of its upper
+ * floor: the underside of the floor and the faces of its edges belong to the
+ * lower level, its top to the upper). The Ruins: its lower floor (y 0) lies
+ * under the walkway (a slab 0.5 m thick at y 3.5 to 4), and the lamps in the
+ * pit lit the walls, crates and ceiling of the walkway level through it.
  */
-const SPLIT_AT: Record<string, number> = { "room-server": 3.75 };
+const SPLIT_AT: Record<string, number> = { "room-server": 3.99 };
 
 /**
  * Above this height the walkway level's roof space belongs to the lower region
@@ -140,31 +148,26 @@ function upperInside(
 ): { over: Box; open: Box | null; high: Box } {
   const open = OPEN_ABOVE[room.id];
   const top = ceilingOf(layout, room) + 0.02;
-  const minZ = room.minZ + wallOf(room);
-  const maxZ = room.maxZ - wallOf(room);
+  const wall = upperWallOf(room);
+  const minX = room.minX + wall;
+  const maxX = room.maxX - wall;
+  const minZ = room.minZ + wall;
+  const maxZ = room.maxZ - wall;
 
   return {
     over: {
-      min: [
-        room.minX + wallOf(room),
-        SPLIT_AT[room.id],
-        open ? open.maxZ : minZ,
-      ],
-      max: [room.maxX - wallOf(room), Math.min(top, HIGH_AT), maxZ],
+      min: [minX, SPLIT_AT[room.id], open ? open.maxZ : minZ],
+      max: [maxX, Math.min(top, HIGH_AT), maxZ],
     },
     open: open
       ? {
-          min: [
-            room.minX + wallOf(room),
-            SPLIT_AT[room.id],
-            Math.max(open.minZ, minZ),
-          ],
-          max: [room.maxX - wallOf(room), top, open.maxZ],
+          min: [minX, SPLIT_AT[room.id], Math.max(open.minZ, minZ)],
+          max: [maxX, top, open.maxZ],
         }
       : null,
     high: {
-      min: [room.minX + wallOf(room), HIGH_AT, minZ],
-      max: [room.maxX - wallOf(room), top, maxZ],
+      min: [minX, HIGH_AT, minZ],
+      max: [maxX, top, maxZ],
     },
   };
 }

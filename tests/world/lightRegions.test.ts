@@ -156,4 +156,28 @@ describe("Room-aware lighting", () => {
     expect(at(27, 7, -21)).toBe(pit);
     expect(at(27, 7, -14)).toBe(walkway);
   });
+
+  it("keeps the Ruins' lamps behind its front walls: the dock's floor along them, and the wall ends there, are outdoors", () => {
+    const at = (x: number, y: number, z: number): number =>
+      dynamicDecayAt(x, y, z);
+
+    // The foot of the front wall, either side of the doorway, and up its end.
+    for (const [x, y, z] of [
+      [21.7, 4, -19],
+      [21.97, 4, -20.3],
+      [21.97, 4, -11],
+      [21.8, 6, -23.69],
+      [21.8, 9, -23.69],
+      [25, 4, -9.9],
+    ]) {
+      expect(at(x, y, z), `${x}, ${y}, ${z}`).toBe(OUTDOORS_DECAY);
+    }
+
+    // Down in the pit the slab's face to the west is still lit from inside,
+    // right up to the walkway level.
+    const pit = at(28.6, 2.6, -20.2);
+
+    expect(at(22.001, 1, -20)).toBe(pit);
+    expect(at(22.001, 3.9, -20)).toBe(pit);
+  });
 });
