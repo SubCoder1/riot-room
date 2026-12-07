@@ -5,6 +5,7 @@
  */
 import * as THREE from "three";
 
+import { RUINS_EXIT } from "../../src/world/RuinsExit";
 import { ARENA_LAYOUT } from "../../src/world/UpperFloorMap";
 import { candidatesIn, currentThreeRevision, isShown, materialsOf, roomBoxes, type RoomBox } from "../../src/rendering/visibility/signature";
 import { CULLED_ROOMS } from "../../src/rendering/visibility";
@@ -16,6 +17,22 @@ export const ACTIVE_ROOMS: string[] = [...CULLED_ROOMS];
 /** Thin things a grid of eyes can miss by a pixel: always drawn (but hide others). */
 export const ALWAYS_DRAWN = (mesh: THREE.Mesh): boolean =>
   /^Piles-cable/.test(mesh.name) || materialsOf(mesh).some((m) => m.name === "VentGrate" || m.name === "PileCables");
+
+/**
+ * Small openings with long views beyond them, which the grid inside the room
+ * samples too coarsely. Whatever shows through one from anywhere inside also
+ * shows from some point within it, so eyes are set there too.
+ */
+const OPENINGS: Record<string, { x: number; minZ: number; maxZ: number; minY: number; maxY: number }> = {
+  // The blown exit from the Ruins onto the ground floor.
+  "room-ruins-chamber": {
+    x: RUINS_EXIT.face + RUINS_EXIT.panel / 2,
+    minZ: RUINS_EXIT.z - RUINS_EXIT.half + 0.05,
+    maxZ: RUINS_EXIT.z + RUINS_EXIT.half - 0.05,
+    minY: RUINS_EXIT.floor + 0.05,
+    maxY: RUINS_EXIT.top - 0.05,
+  },
+};
 
 export interface BakeParams {
   spacing: number;
@@ -213,8 +230,8 @@ export async function bakeVisibility(game: Game, commit: string, params: BakePar
     [[0, -1, 0], [0, 0, -1]], [[0, 0, 1], [0, 1, 0]], [[0, 0, -1], [0, 1, 0]],
   ];
   const seen = new Map<string, Set<number>>(rooms.map((id) => [id, new Set<number>()]));
-  const eye = (x: number, y: number, z: number, into: Set<number>): boolean => {
-    if (game.collision.segmentClearFraction(x, y, z, x, y + 0.04, z) < 0.5) {
+  const eye = (x: number, y: number, z: number, into: Set<number>, anywhere = false): boolean => {
+    if (!anywhere && game.collision.segmentClearFraction(x, y, z, x, y + 0.04, z) < 0.5) {
       return false;
     }
 
@@ -292,6 +309,20 @@ export async function bakeVisibility(game: Game, commit: string, params: BakePar
         }
 
         await sleep(0);
+      }
+
+      const opening = OPENINGS[id];
+
+      if (opening) {
+        for (const z of span(opening.minZ, opening.maxZ, 0.15)) {
+          for (const y of span(opening.minY, opening.maxY, 0.15)) {
+            // (Stopped up with rubble until it is blown: look all the same.)
+            eye(opening.x, y, z, into, true);
+            samples++;
+          }
+
+          await sleep(0);
+        }
       }
 
       report.push(`${id}: ${samples} eye points, ${into.size}/${meshes.length} meshes seen`);
