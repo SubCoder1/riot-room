@@ -6,7 +6,7 @@ import type {
   PowerCutoffDefinition,
 } from "../world/ArenaLayout";
 import { AccessMarks, accessPaint } from "../world/materials/AccessPaint";
-import { onPuddle, outlineFactor } from "../world/PuddleOutline";
+import { onPuddle, waterEdge } from "../world/PuddleOutline";
 
 /** The access marks' id of the Power Room's cutoff lever (see AccessMarks). */
 export const CUTOFF_MARK_ID = "cutoff";
@@ -26,6 +26,8 @@ const ARCS = 34;
 const PIECES = 9;
 /** Arcs are held inside this share of the puddle's outline (never on dry floor). */
 const INSIDE = 0.78;
+/** The share of a lobed puddle's discharges that are out on its lobes. */
+const LOBE_SHARE = 0.35;
 /** Rings of rain on each open-air puddle, and how far a ring spreads (m). */
 const RIPPLES_PER_M2 = 1.7;
 const RIPPLE_REACH = 0.24;
@@ -246,20 +248,14 @@ export class ElectricPuddleView {
 
     puddles.forEach((puddle, index) => {
       const shape = new THREE.Shape();
-      const points = 56;
 
-      for (let i = 0; i <= points; i++) {
-        const a = (i / points) * Math.PI * 2;
-        const lump = outlineFactor(a, index);
-        const x = Math.cos(a) * puddle.rx * lump;
-        const z = Math.sin(a) * puddle.rz * lump;
-
+      waterEdge(puddle, index).forEach(([x, z], i) => {
         if (i === 0) {
           shape.moveTo(x, z);
         } else {
           shape.lineTo(x, z);
         }
-      }
+      });
 
       const geometry = new THREE.ShapeGeometry(shape, 8);
 
@@ -595,7 +591,14 @@ export class ElectricPuddleView {
    * are the puddle's, centred over its water, so they are drawn after it.
    */
   private arcLayer(puddle: ElectricPuddleDefinition): ArcLayer {
-    const reach = Math.hypot(puddle.rx, puddle.rz) + 1;
+    const reach =
+      Math.max(
+        Math.hypot(puddle.rx, puddle.rz),
+        ...(puddle.lobes ?? []).map(
+          (l) =>
+            Math.hypot(l.x - puddle.x, l.z - puddle.z) + Math.max(l.rx, l.rz),
+        ),
+      ) + 1;
     const make = (
       vertices: number,
       faces: (base: number) => number[],
@@ -714,9 +717,13 @@ export class ElectricPuddleView {
     const dz = (z - this.puddle.z) / (this.puddle.rz * INSIDE);
 
     const gap = this.puddle.gap;
+    const inLobe = this.puddle.lobes?.some(
+      (l) =>
+        Math.hypot((x - l.x) / l.rx, (z - l.z) / l.rz) <= INSIDE,
+    );
 
     return (
-      dx * dx + dz * dz <= 1 &&
+      (dx * dx + dz * dz <= 1 || inLobe === true) &&
       // (An arc stays on its cable's side of the gap: none runs across a grate.)
       !(
         gap &&
@@ -729,12 +736,26 @@ export class ElectricPuddleView {
   private onWater(out: THREE.Vector3, around: number, inner: number): void {
     const a = around * Math.PI * 2;
     const r = Math.sqrt(inner) * 0.8;
+    const lobes = this.puddle.lobes;
 
-    out.set(
-      this.puddle.x + Math.cos(a) * this.puddle.rx * r,
-      this.puddle.y + 0.03,
-      this.puddle.z + Math.sin(a) * this.puddle.rz * r,
-    );
+    if (lobes && around < LOBE_SHARE) {
+      // Some discharges are out on the lobes, past the pool's own end.
+      const turn = (around / LOBE_SHARE) * lobes.length;
+      const lobe = lobes[Math.floor(turn)];
+      const b = (turn % 1) * Math.PI * 2;
+
+      out.set(
+        lobe.x + Math.cos(b) * lobe.rx * r,
+        this.puddle.y + 0.03,
+        lobe.z + Math.sin(b) * lobe.rz * r,
+      );
+    } else {
+      out.set(
+        this.puddle.x + Math.cos(a) * this.puddle.rx * r,
+        this.puddle.y + 0.03,
+        this.puddle.z + Math.sin(a) * this.puddle.rz * r,
+      );
+    }
 
     // (Never in a gap, and held inside the outline.)
     for (let i = 0; i < 12 && !this.inside(out.x, out.z); i++) {

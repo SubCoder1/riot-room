@@ -1005,6 +1005,13 @@ function createUpperFloor(): ArenaLayout {
     rx: 4.8,
     rz: 3.6,
     rain: true,
+    // It spreads on through the doorway and some 3 m into the Ruins, so there
+    // is no dry corner to slip through or jump to just inside. (Two pools run
+    // into it; both stop short of the walkway's broken north edge.)
+    lobes: [
+      { x: 21.6, z: -14.2, rx: 2.9, rz: 1.8 },
+      { x: 23.8, z: -13.7, rx: 2.3, rz: 1.9 },
+    ],
   });
   map.setPowerCutoff({
     id: "cutoff-power-room",

@@ -7,6 +7,7 @@ import {
 } from "../../src/combat/ElectricHazard";
 import { CombatSystem } from "../../src/combat/CombatSystem";
 import { UPPER_FLOOR_Y as F } from "../../src/world/ArenaLayout";
+import { waterEdge } from "../../src/world/PuddleOutline";
 import { ARENA_LAYOUT as layout } from "../../src/world/UpperFloorMap";
 import { TestFighter } from "../combat/helpers";
 import { distanceAtHeight, walkField, world } from "./nav";
@@ -156,6 +157,72 @@ describe("The walkway in front of the door", () => {
     fighter.health.reset();
     run(3);
     expect(fighter.health.current).toBe(100);
+  });
+});
+
+describe("The live water at the Ruins' entrance", () => {
+  it("runs through the doorway and well inside, with no dry corner to jump to", () => {
+    const { hazard } = scene();
+
+    // (Whatever shape this game's water has taken.)
+    for (let x = 21; x <= 24.5; x += 0.25) {
+      for (let z = -15; z <= -13; z += 0.25) {
+        expect(hazard.inWater(x, z, F), `${x},${z}`).toBe(true);
+      }
+    }
+
+    // Dry again further along the walkway inside.
+    expect(hazard.inWater(26.3, -14, F)).toBe(false);
+  });
+
+  it("has no straight side: its edges inside wander", () => {
+    const { hazard } = scene();
+    /** The furthest south or north the water reaches at x. */
+    const edge = (x: number, way: 1 | -1): number => {
+      let z = -14.3;
+
+      while (hazard.inWater(x, z + way * 0.02, F)) z += way * 0.02;
+
+      return z;
+    };
+
+    for (const way of [1, -1] as const) {
+      const sides: number[] = [];
+
+      for (let x = 22.5; x <= 25.5; x += 0.25) sides.push(edge(x, way));
+
+      expect(Math.max(...sides) - Math.min(...sides)).toBeGreaterThan(0.15);
+    }
+
+    // And what is drawn follows that edge in short steps all the way round,
+    // with no long straight side anywhere.
+    const index = layout.electricPuddles!.findIndex((p) => p.lobes);
+    const water = layout.electricPuddles![index];
+    const drawn = waterEdge(water, index);
+
+    drawn.forEach(([x, z], i) => {
+      const [nx, nz] = drawn[(i + 1) % drawn.length];
+
+      expect(Math.hypot(nx - x, nz - z)).toBeLessThan(0.25);
+    });
+    expect(Math.max(...drawn.map(([x]) => water.x + x))).toBeGreaterThan(25);
+  });
+
+  it("lies on the Ruins' floor, never out over the drop, with nothing dry to stand on in it", () => {
+    const { hazard } = scene();
+
+    for (let x = 22.4; x <= 26.2; x += 0.1) {
+      for (let z = -17; z <= -11; z += 0.1) {
+        if (hazard.inWater(x, z, F)) {
+          // The highest thing there that a jump could land on: floor or
+          // rubble low enough that feet on it are still in the current.
+          const top = world.groundHeight(x, z, F + 1.5);
+
+          expect(top, `${x},${z}`).toBeGreaterThanOrEqual(F);
+          expect(top, `${x},${z}`).toBeLessThanOrEqual(F + 0.5);
+        }
+      }
+    }
   });
 });
 

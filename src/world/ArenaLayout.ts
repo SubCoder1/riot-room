@@ -578,6 +578,8 @@ export interface ElectricPuddleDefinition {
   rz: number;
   /** A strip across it (z from, to) with no water and no current: a vent grate's way stays open. */
   gap?: { minZ: number; maxZ: number };
+  /** Further pools run into it (each an uneven ellipse of its own), so one water has an irregular spread. */
+  lobes?: ReadonlyArray<{ x: number; z: number; rx: number; rz: number }>;
   /** Open to the sky: raindrops land on it (rings on the water). */
   rain?: boolean;
 }
