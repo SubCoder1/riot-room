@@ -548,6 +548,9 @@ export function layerCables(layout: ArenaLayout): void {
   for (const pile of layout.piles) {
     // (A pile drawn to shake, like a running generator, keeps its pieces.)
     if (pile.animated) continue;
+    // (The ceilings' wiring is laid by hand, and much of it is rigid conduit:
+    // easing one run round another would bend it up into the slab.)
+    if (pile.id.startsWith("wiring-ceiling-")) continue;
 
     for (const run of runsOf(pile)) {
       let points = run.points;

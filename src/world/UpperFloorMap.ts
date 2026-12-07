@@ -48,6 +48,10 @@ import {
   CEILING_SLAB_ID,
 } from "./CeilingSlab";
 import { layerCables } from "./CableLayering";
+import {
+  furnishCeilingElectrics,
+  furnishChamberElectrics,
+} from "./CeilingElectrics";
 import { furnishPowerFeeds } from "./PowerFeeds";
 import { furnishRoofWiring } from "./RoofWiring";
 import { DECK_SHIFT, furnishDeckService, furnishPowerGrid } from "./PowerGrid";
@@ -132,11 +136,11 @@ export const RUINS_FITTINGS_PREFIX = "fittings-ruins-";
 
 /**
  * Piles spread over the whole map rather than furnishing a room (loose
- * debris, ground damage, lamp wiring and power feeds): they get no shot blocks
- * of their own.
+ * debris, ground damage, lamp wiring, power feeds and the thin overhead wiring
+ * on the ceilings): they get no shot blocks of their own.
  */
 const SCATTER_PILE =
-  /^(debris-|fittings-ground-damage-|messy-wiring-|power-feeds|roof-wiring-)/;
+  /^(debris-|fittings-ground-damage-|messy-wiring-|power-feeds|roof-wiring-|wiring-ceiling-)/;
 
 /** Whether a pile's drawn pieces stop shots and throws each by its own shape. */
 export function blocksShotsByPiece(pile: PileDefinition): boolean {
@@ -710,6 +714,7 @@ function createUpperFloor(): ArenaLayout {
   // below the ground floor so its rooms are taller (see CHAMBER_FLOOR).
   map.translateY(CHAMBER_FLOOR, () => {
     furnishRuinsChamber(map, F);
+    furnishChamberElectrics(map);
     furnishVenomStore(map, F);
     furnishVenomFacility(map);
     furnishVenomLab(map);
@@ -1935,6 +1940,9 @@ function createUpperFloor(): ArenaLayout {
   };
 
   addWeathering(layout);
+
+  // The ceilings' exposed wiring.
+  furnishCeilingElectrics(map, F);
 
   // Last: the rooftop lamps' wiring, and the debris (which keeps off the vent grates).
   furnishRoofWiring(map);

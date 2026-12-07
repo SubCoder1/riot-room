@@ -36,6 +36,8 @@ describe("Piles of building material", () => {
         /spawn/.test(pile.id) ||
         pile.id === "fittings-gate-closed" ||
         /^fittings-ruins/.test(pile.id) ||
+        // (The Ruins chamber's overhead wiring, on the chamber's sunk floor.)
+        pile.id === "wiring-ceiling-chamber" ||
         pile.id.startsWith("fittings-ground-damage") ||
         pile.id.startsWith("debris-") ||
         pile.id.startsWith("messy-wiring-") ||
