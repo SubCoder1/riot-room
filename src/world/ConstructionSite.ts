@@ -262,7 +262,7 @@ function rebarRack(
 }
 
 /** A bucket: tapered pail, a handle, a worn rim and a tide-mark of dried cement. */
-function bucket(
+export function bucket(
   p: Pieces,
   x: number,
   z: number,

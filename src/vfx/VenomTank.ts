@@ -1,6 +1,7 @@
 import * as THREE from "three";
 
 import { dynamicDecayAt } from "../world/LightRegions";
+import { CHAMBER_LIGHT } from "../world/NightLights";
 import { CHAMBER_FLOOR } from "../world/RuinsChamber";
 import { LAB_TANK } from "../world/VenomLab";
 
@@ -22,7 +23,12 @@ const BUBBLES = 70;
 export class VenomTank {
   public readonly group = new THREE.Group();
   /** The glow off it (add once at start, with the other lights). */
-  public readonly light = new THREE.PointLight(0x35e46a, 2.6, 4.8, 2);
+  public readonly light = new THREE.PointLight(
+    0x35e46a,
+    2.6 * CHAMBER_LIGHT,
+    4.8,
+    2,
+  );
 
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
@@ -224,7 +230,7 @@ export class VenomTank {
     // The glow breathes, slow and uneven.
     const pulse = 0.9 + 0.06 * Math.sin(t * 0.63 + 1.2) + 0.04 * Math.sin(t * 2.3);
 
-    this.light.intensity = 2.6 * pulse;
+    this.light.intensity = 2.6 * CHAMBER_LIGHT * pulse;
     this.surface.color.setRGB(0.25 * pulse, 0.85 * pulse, 0.42 * pulse);
     this.light.decay = dynamicDecayAt(
       this.light.position.x,

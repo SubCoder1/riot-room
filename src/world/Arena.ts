@@ -355,6 +355,11 @@ export class Arena {
     }
   }
 
+  /** How bright the lightning is this moment (0 to 1). */
+  public get lightningLevel(): number {
+    return this.atmosphere?.flash ?? 0;
+  }
+
   /** Advances the night's flicker and lightning. */
   public update(dt: number): void {
     this.time += dt;

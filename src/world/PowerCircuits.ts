@@ -58,6 +58,7 @@ const EXTERIOR_LAMPS: ReadonlySet<string> = new Set([
   "light-room-yard",
   "halogen-wall-room-armory",
   "halogen-wall-spawn",
+  "halogen-wall-ruins-exit",
   "halogen-scene-1",
   "halogen-roof-east",
   "halogen-wall-storage",
@@ -89,7 +90,6 @@ const INTERIOR_LAMPS: ReadonlySet<string> = new Set([
 const INDEPENDENT_LAMPS: ReadonlySet<string> = new Set([
   "indicator-ruins-pit",
   "indicator-ruins-entrance",
-  "indicator-ruins-chamber-mid",
   "indicator-ruins-chamber-east",
   "indicator-ruins-chamber-far",
 ]);

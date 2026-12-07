@@ -3,6 +3,8 @@ import { Pieces } from "./FittingPieces";
 import { POWER_BULB } from "./JunkRoom";
 import type { MapBuilder } from "./MapParts";
 import { extinguisher, warningSign } from "./RoomKit";
+import { EXTRA_LAMPS } from "./NightLights";
+import { RUINS_EXIT } from "./RuinsExit";
 import { drum } from "./StorageRoom";
 
 /**
@@ -516,6 +518,61 @@ const SUPPORTS: Support[] = [
     color: 0xffe3b8,
   },
 ];
+
+/**
+ * The supply of the halogen beside the Ruins' blocked exit
+ * (`halogen-wall-ruins-exit`, see NightLights), laid as the spawn yard's is: a
+ * box at the wall's foot, a lead along it to a clamped conduit, a sleeve box on
+ * the face and the line along the face into the lamp's bracket.
+ */
+function buildExitFeed(map: MapBuilder): void {
+  const lamp = EXTRA_LAMPS.find((l) => l.id === "halogen-wall-ruins-exit")!;
+  const p = new Pieces();
+  const wall = RUINS_EXIT.face;
+  const x = wall - 0.09;
+  // (Short of the vent's grille, past which the line may not run.)
+  const z = lamp.z + 0.45;
+  const box = lamp.y - 0.52;
+  const line = lamp.y - 0.38;
+  const supply = lamp.z + 3.05;
+
+  junction(p, wall - 0.15, supply);
+  run(
+    p,
+    [
+      [wall - 0.15, supply],
+      [wall - 0.07, supply - 0.7],
+      [wall - 0.06, z + 0.9],
+      [x, z + 0.12],
+      [x, z],
+    ],
+    0.04,
+    0,
+    1,
+  );
+  p.post(x, 0.02, z, box, 0.07, MAST);
+
+  for (const y of [0.7, 1.55, 2.4]) {
+    p.box(x, y, z, 0.1, 0.06, 0.12, MAST_WORN);
+  }
+
+  p.box(wall - 0.08, box, z, 0.16, 0.3, 0.26, CHARCOAL);
+  p.box(wall - 0.09, box + 0.3, z, 0.18, 0.025, 0.28, GUNMETAL);
+  p.chunk(wall - 0.17, box + 0.12, z - 0.08, 0.035, STEEL_BARE);
+  p.chunk(wall - 0.17, box + 0.12, z + 0.08, 0.035, STEEL_BARE);
+  run(
+    p,
+    [
+      [x, z],
+      [x, lamp.z],
+    ],
+    0.04,
+    line,
+    1,
+  );
+  p.box(wall - 0.09, line - 0.12, lamp.z, 0.1, 0.42, 0.1, CHARCOAL);
+  map.createFitting("fittings-ruins-exit-lamp-feed", 0, p.elements, []);
+}
 
 /** A world position from a support's frame: `u` out from the wall, `v` along it. */
 function at(s: Support, u: number, v = 0): XZ {
@@ -1422,6 +1479,8 @@ export function furnishPowerGrid(map: MapBuilder, floorY: number): void {
       buildPlatform(map, F, support);
     }
   }
+
+  buildExitFeed(map);
 }
 
 /**

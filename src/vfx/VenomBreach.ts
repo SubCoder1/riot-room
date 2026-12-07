@@ -2,6 +2,7 @@ import * as THREE from "three";
 
 import { rng } from "../world/FittingPieces";
 import { dynamicDecayAt } from "../world/LightRegions";
+import { CHAMBER_LIGHT } from "../world/NightLights";
 import { CHAMBER_FLOOR, CHAMBER_TUBES } from "../world/RuinsChamber";
 import {
   LAB_BOARD,
@@ -2549,9 +2550,19 @@ class Quads {
 export class VenomBreach {
   public readonly group = new THREE.Group();
   /** The glow off the spill (add once at start, with the other lights). */
-  public readonly spillLight = new THREE.PointLight(0x2fe060, 3.2, 5.5, 2);
+  public readonly spillLight = new THREE.PointLight(
+    0x2fe060,
+    3.2 * CHAMBER_LIGHT,
+    5.5,
+    2,
+  );
   /** The faint glow off the running screens. */
-  public readonly deskLight = new THREE.PointLight(0x46e07a, 1.3, 3.2, 2);
+  public readonly deskLight = new THREE.PointLight(
+    0x46e07a,
+    1.3 * CHAMBER_LIGHT,
+    3.2,
+    2,
+  );
 
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
@@ -2765,7 +2776,11 @@ export class VenomBreach {
         value: CHAMBER_TUBES.map((t) => new THREE.Vector3(t.x, 2.95, t.z)),
       },
       // (The hall's south tube is dead; the extension's south one weak.)
-      uLevel: { value: CHAMBER_TUBES.map((_, i) => (i === 3 ? 0 : i === 6 ? 0.5 : 1)) },
+      uLevel: {
+        value: CHAMBER_TUBES.map((t, i) =>
+          i === 3 ? 0 : i === 6 ? 0.5 : (t.glow ?? 1),
+        ),
+      },
     };
 
     const spill = this.mesh(
@@ -3268,9 +3283,9 @@ export class VenomBreach {
     });
 
     // The lights, kept to the chamber's region.
-    this.spillLight.intensity = 3.2 * pulse;
+    this.spillLight.intensity = 3.2 * CHAMBER_LIGHT * pulse;
     this.deskLight.intensity =
-      1.3 * (0.9 + 0.1 * Math.sin(t * 9.7) * Math.sin(t * 3.3));
+      1.3 * CHAMBER_LIGHT * (0.9 + 0.1 * Math.sin(t * 9.7) * Math.sin(t * 3.3));
 
     for (const l of [this.spillLight, this.deskLight]) {
       l.decay = dynamicDecayAt(l.position.x, l.position.y, l.position.z);

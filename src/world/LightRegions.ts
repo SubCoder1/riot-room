@@ -46,7 +46,17 @@ const PORTAL = 3.5;
  * other way, stay outside.
  */
 const WALL = 0.12;
-/** The Ruins' walls (the north wing's slab on its west, the pit walls) have their faces outside its room box: its regions reach out past them. */
+
+/** The share of its first-set ambient light the Ruins chamber is left with. */
+const CHAMBER_AMBIENT = 0.75;
+
+/**
+ * The shadow the Ruins chamber falls into round its blocked exit (at x, z): the
+ * share of the ambient light left within `near` metres of it, rising to all of
+ * it by `far`.
+ */
+export const EXIT_SHADE = { x: 19, z: -5.6, keep: 0.66, near: 2.2, far: 8 };
+/** Down in the Ruins' pit the faces round it (the north wing's slab on its west, the pit walls) lie on or outside its room box: its lower region reaches out past them. */
 const wallOf = (room: RoomDefinition): number =>
   room.id === "room-server" ? -0.35 : WALL;
 /**
@@ -315,6 +325,9 @@ export function buildLightRegions(
   }
 
   const rn = Math.max(rooms.length, 1);
+  const chamberIndex = layout.rooms.findIndex(
+    (room) => room.id === "room-ruins-chamber",
+  );
   // Rooms that are open to the sky (the lightning's sky light may reach them);
   // in every other room it is kept out, so a flash cannot show at a corner.
   const OPEN_SKY = new Set(["room-spawn-nw", "room-hall", "room-server"]);
@@ -322,12 +335,17 @@ export function buildLightRegions(
   // deep underground chamber gets about two fifths of it, a dark grey with a
   // little green in it (the green tubes' bounce, not blue), so the tubes are
   // what is seen but the shapes in their shadow (broken concrete, bars,
-  // rubble) still read instead of going black.
+  // rubble) still read instead of going black. (Darkened since, but less
+  // than the lamps are by CHAMBER_LIGHT: dimmed as far as they are, the
+  // stairs and pipework in the unlit corners vanished.)
+  const gloom = [5.6, 8.0, 5.2]
+    .map((share) => (share * CHAMBER_AMBIENT).toFixed(2))
+    .join(", ");
   const ambList =
     rooms
       .map((_, r) =>
         layout.rooms[r]?.id === "room-ruins-chamber"
-          ? "vec3( 5.6, 8.0, 5.2 )"
+          ? `vec3( ${gloom} )`
           : "vec3( 1.0 )",
       )
       .join(", ") || "vec3( 1.0 )";
@@ -391,11 +409,23 @@ export function buildLightRegions(
       }
     }
 
-    // The sky light: 1 outdoors and in rooms open to the sky, 0 in a roofed room.
+    // How much of the ambient light a pixel gets. The Ruins chamber falls into
+    // shadow toward its broken exit, so a flash coming through there tells.
     vec3 lrAmbient( int inRoom ) {
-      return inRoom < 0 ? vec3( 1.0 ) : AMB[ inRoom ];
+      if ( inRoom < 0 ) {
+        return vec3( 1.0 );
+      }
+
+      if ( inRoom == ${chamberIndex} ) {
+        float away = distance( lrWorld.xz, vec2( ${EXIT_SHADE.x.toFixed(2)}, ${EXIT_SHADE.z.toFixed(2)} ) );
+
+        return AMB[ inRoom ] * mix( ${EXIT_SHADE.keep.toFixed(2)}, 1.0, smoothstep( ${EXIT_SHADE.near.toFixed(2)}, ${EXIT_SHADE.far.toFixed(2)}, away ) );
+      }
+
+      return AMB[ inRoom ];
     }
 
+    // The sky light: 1 outdoors and in rooms open to the sky, 0 in a roofed room.
     float lrSky( int inRoom ) {
       return ( inRoom < 0 || SKY_OK[ inRoom ] == 1 ) ? 1.0 : 0.0;
     }

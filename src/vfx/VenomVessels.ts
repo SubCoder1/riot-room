@@ -1,6 +1,7 @@
 import * as THREE from "three";
 
 import { dynamicDecayAt } from "../world/LightRegions";
+import { CHAMBER_LIGHT } from "../world/NightLights";
 import { CHAMBER_FLOOR, RACK_VENOM_TUBE } from "../world/RuinsChamber";
 import {
   VENOM_PANEL,
@@ -256,18 +257,33 @@ function grimeTexture(fill: number, seed: number): THREE.Texture | null {
 export class VenomVessels {
   public readonly group = new THREE.Group();
   /** The fill light (add it to the scene once, at start, so no shader recompiles). */
-  public readonly light = new THREE.PointLight(0x2f8f3c, 2.4, 4.5, 2);
+  public readonly light = new THREE.PointLight(
+    0x2f8f3c,
+    2.4 * CHAMBER_LIGHT,
+    4.5,
+    2,
+  );
   /**
    * The storage bay's intact tube's own faint glow on the rack round it
    * (add it with the other lights, at start; no shadow).
    */
-  public readonly rackLight = new THREE.PointLight(0x37c95c, 0.9, 2.4, 2);
+  public readonly rackLight = new THREE.PointLight(
+    0x37c95c,
+    0.9 * CHAMBER_LIGHT,
+    2.4,
+    2,
+  );
   /**
    * The work area's tube: a faint glow over the worktable beside it, so the
    * tube reads from the hall without lighting the room (add it with the
    * other lights, at start; no shadow).
    */
-  public readonly workLight = new THREE.PointLight(0x37c95c, 0.65, 2.2, 2);
+  public readonly workLight = new THREE.PointLight(
+    0x37c95c,
+    0.65 * CHAMBER_LIGHT,
+    2.2,
+    2,
+  );
 
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
@@ -681,9 +697,11 @@ export class VenomVessels {
     this.vapour.update(dt);
 
     // The fill light follows the boiling; it is kept to the chamber's region.
-    this.light.intensity = 2.4 * pulse;
-    this.rackLight.intensity = 0.9 * (0.95 + 0.05 * Math.sin(t * 0.7));
-    this.workLight.intensity = 0.65 * (0.95 + 0.05 * Math.sin(t * 0.6 + 1.3));
+    this.light.intensity = 2.4 * CHAMBER_LIGHT * pulse;
+    this.rackLight.intensity =
+      0.9 * CHAMBER_LIGHT * (0.95 + 0.05 * Math.sin(t * 0.7));
+    this.workLight.intensity =
+      0.65 * CHAMBER_LIGHT * (0.95 + 0.05 * Math.sin(t * 0.6 + 1.3));
 
     for (const l of [this.light, this.rackLight, this.workLight]) {
       l.decay = dynamicDecayAt(l.position.x, l.position.y, l.position.z);

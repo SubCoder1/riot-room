@@ -113,7 +113,16 @@ describe("createPiles (tiny pebbles and splinters drawn coarser)", () => {
     let pebbles = 0;
     let splinters = 0;
 
-    for (const pile of ARENA_LAYOUT.piles) {
+    // (Masonry seen close has shapes of its own: see below.)
+    const plain = {
+      ...ARENA_LAYOUT,
+      piles: ARENA_LAYOUT.piles.map((p) => ({
+        ...p,
+        elements: p.elements.filter((e) => !e.finish),
+      })),
+    };
+
+    for (const pile of plain.piles) {
       for (const e of pile.elements) {
         let n = TRIANGLES[e.shape];
 
@@ -133,7 +142,28 @@ describe("createPiles (tiny pebbles and splinters drawn coarser)", () => {
 
     expect(pebbles).toBeGreaterThan(0);
     expect(splinters).toBeGreaterThan(0);
-    expect(triangles(createPiles(ARENA_LAYOUT))).toBe(expected);
+    expect(triangles(createPiles(plain))).toBe(expected);
+  }, 30000);
+
+  it("keeps masonry seen close lean: a few hundred triangles a brick at most", () => {
+    const pieces = ARENA_LAYOUT.piles
+      .flatMap((p) => p.elements)
+      .filter((e) => e.finish === "clay" || e.finish === "mortar");
+    const drawn = triangles(
+      createPiles({
+        ...ARENA_LAYOUT,
+        piles: [
+          {
+            ...ARENA_LAYOUT.piles[0],
+            animated: false,
+            elements: pieces,
+          },
+        ],
+      }),
+    );
+
+    expect(pieces.length).toBeGreaterThan(100);
+    expect(drawn / pieces.length).toBeLessThan(160);
   }, 30000);
 
   it("leaves a running generator's piles exactly as they were", () => {

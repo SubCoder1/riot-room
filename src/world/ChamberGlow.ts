@@ -57,12 +57,15 @@ export function createChamberGlow(): ChamberGlow {
   // (the channel, straps and end caps are drawn there), all glowing the same
   // rich Venom green: the facility's (no red is left in the chamber).
   const GREEN_TUBE = new THREE.Color(0x3ce064);
-  const tubeColors = CHAMBER_TUBES.map(() => GREEN_TUBE);
+  const burn = CHAMBER_TUBES.map((t) => t.glow ?? 1);
+  const tubeColors = burn.map((b) => GREEN_TUBE.clone().multiplyScalar(b));
   // The diffuser's own glow, and the tube's image in the water.
-  const diffuserGlow = CHAMBER_TUBES.map(
-    () => new THREE.Color(0.07, 0.44, 0.13),
+  const diffuserGlow = burn.map((b) =>
+    new THREE.Color(0.07, 0.44, 0.13).multiplyScalar(b),
   );
-  const tint = CHAMBER_TUBES.map(() => new THREE.Vector3(0.06, 0.46, 0.12));
+  const tint = burn.map((b) =>
+    new THREE.Vector3(0.06, 0.46, 0.12).multiplyScalar(b),
+  );
   const tubeMaterials = CHAMBER_TUBES.map((_, i) => {
     const m = new THREE.MeshBasicMaterial({
       color: tubeColors[i].clone(),

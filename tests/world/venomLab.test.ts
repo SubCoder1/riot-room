@@ -172,7 +172,8 @@ describe("The Ruins chamber's experimentation wing", () => {
         l.y < RUINS_CHAMBER.ceiling,
     );
 
-    expect(inChamber.length).toBeGreaterThan(2);
+    // (Two: none stands over the dead tubes by the blocked exit.)
+    expect(inChamber.length).toBeGreaterThanOrEqual(2);
 
     for (const l of inChamber) {
       const r = (l.color >> 16) & 255;

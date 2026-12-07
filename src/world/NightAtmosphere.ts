@@ -42,6 +42,8 @@ interface Flicker {
 
 export class NightAtmosphere {
   public readonly lightning: Lightning;
+  /** The flash in the sky as of the last update (0 to 1). */
+  public flash = 0;
 
   private readonly key: THREE.DirectionalLight;
   private readonly hemisphere: THREE.HemisphereLight;
@@ -98,6 +100,8 @@ export class NightAtmosphere {
 
   public update(dt: number): void {
     const level = this.lightning.update(dt);
+
+    this.flash = level;
 
     this.key.intensity = this.baseKey + level * KEY_BOOST;
     this.key.color.copy(this.baseKeyColour).lerp(FLASH_COLOUR, level);

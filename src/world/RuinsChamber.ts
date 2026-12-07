@@ -9,7 +9,9 @@ import {
 import { groundPieces } from "./DebrisGround";
 import { Pieces, rng } from "./FittingPieces";
 import type { MapBuilder } from "./MapParts";
+import { CHAMBER_LIGHT } from "./NightLights";
 import { meshExtent } from "./PileMeshes";
+import { RUINS_EXIT } from "./RuinsExit";
 import { carton, crate, drum, pallet } from "./StorageRoom";
 
 /**
@@ -82,6 +84,13 @@ const WEAK = [
 export const WEAK_WALL_PREFIX = "room-ruins-chamber-wall-weak";
 
 /**
+ * The section that is broken through: the blocked exit (see RuinsExit, which
+ * sets out its opening, rubble and barrels). Only what is left of the panel
+ * round the opening is built here.
+ */
+const EXIT_SECTION = 0;
+
+/**
  * The vent high in the arena wall, between the weak sections (its height in
  * the chamber's own terms: 2.75 m above the arena's floor).
  */
@@ -90,13 +99,19 @@ const VENT = { z: -0.4, y: 2.75 - CHAMBER_FLOOR, w: 1.5, h: 1.1 } as const;
 /**
  * The tube fixtures over the chamber (centres; each is 1.6 m long, along
  * z, the way the hall runs): the drawn tubes and the water's reflections of
- * them follow this list (see ChamberGlow). The chamber's three lamps are in
- * NightLights, one over each stretch.
+ * them follow this list (see ChamberGlow). The chamber's lamps are in
+ * NightLights, over the stretches whose tubes burn.
  */
-export const CHAMBER_TUBES: ReadonlyArray<{ x: number; z: number }> = [
-  { x: 23.9, z: -9.8 },
-  { x: 24.3, z: -4.4 },
-  { x: 24.3, z: -0.9 },
+export const CHAMBER_TUBES: ReadonlyArray<{
+  x: number;
+  z: number;
+  /** How strongly its tubes still burn (1 as new, 0 dead). */
+  glow?: number;
+}> = [
+  { x: 23.9, z: -9.8, glow: 0.3 },
+  // (The two nearest the blocked exit are dead: that end of the hall is dark.)
+  { x: 24.3, z: -4.4, glow: 0 },
+  { x: 24.3, z: -0.9, glow: 0 },
   { x: 24.3, z: 4.4 },
   { x: 24.0, z: 8.4 },
   // The east extension's: over its two parts.
@@ -123,8 +138,9 @@ export const RUINS_CHAMBER = {
     minZ: w.z - w.half,
     maxZ: w.z + w.half,
     wallFaceX: 18,
-    inside: { x: XW + 1.4, z: w.z },
-    outside: { x: 16.8, z: w.z },
+    // (The exit's heaps reach further out on both sides.)
+    inside: { x: XW + (i === EXIT_SECTION ? 2.7 : 1.4), z: w.z },
+    outside: { x: i === EXIT_SECTION ? 16.2 : 16.8, z: w.z },
   })),
   /** The vent: the hall side, and the grille on the arena face (a closed route for now). */
   vent: {
@@ -892,19 +908,43 @@ export function furnishRuinsChamber(map: MapBuilder, F: number): void {
   const PANEL = 0.16;
 
   WEAK.forEach((w, i) => {
-    layout.walls.push({
-      kind: "box",
-      id: `${WEAK_WALL_PREFIX}-${i + 1}`,
-      role: "wall",
-      minX: 18,
-      maxX: 18 + PANEL,
-      minZ: w.z - w.half,
-      maxZ: w.z + w.half,
-      base: 0,
-      bottom: 0,
-      height: ceiling,
-      weak: true,
-    });
+    const panel = (
+      id: string,
+      minZ: number,
+      maxZ: number,
+      bottom = 0,
+    ): void => {
+      layout.walls.push({
+        kind: "box",
+        id,
+        role: "wall",
+        minX: 18,
+        maxX: 18 + PANEL,
+        minZ,
+        maxZ,
+        base: bottom,
+        bottom,
+        height: ceiling,
+        weak: true,
+        // (Round the broken exit, throws are aimed close past its edges.)
+        ...(i === EXIT_SECTION ? { sharp: true } : {}),
+      });
+    };
+    const id = `${WEAK_WALL_PREFIX}-${i + 1}`;
+
+    if (i !== EXIT_SECTION) {
+      panel(id, w.z - w.half, w.z + w.half);
+
+      return;
+    }
+
+    // Broken through: a stub each side of the opening and the wall over it.
+    const from = RUINS_EXIT.z - RUINS_EXIT.half;
+    const to = RUINS_EXIT.z + RUINS_EXIT.half;
+
+    panel(id, w.z - w.half, from);
+    panel(`${id}-south`, to, w.z + w.half);
+    panel(`${id}-head`, from, to, RUINS_EXIT.top - CHAMBER_FLOOR);
   });
 
   // ---------------------------------------------------------- the doorway
@@ -2391,7 +2431,7 @@ export function furnishRuinsChamber(map: MapBuilder, F: number): void {
       x: fx,
       y: 0.82,
       z: fz,
-      glow: 0.28,
+      glow: 0.28 * CHAMBER_LIGHT,
     });
     map.addDecal({
       id: "decal-room-chamber-fire-soot",
@@ -2738,6 +2778,11 @@ export function furnishRuinsChamber(map: MapBuilder, F: number): void {
     const z0 = w.z - w.half;
     const z1 = w.z + w.half;
     const faceIn = 18 + PANEL;
+    // (In the broken-through one, what lay across and in the recess is gone:
+    // the opening and its rubble are RuinsExit's. Still made, so the random
+    // numbers run on as they did, and thrown away.)
+    const across: PileElement[] = i === EXIT_SECTION ? [] : dress;
+    const fallen: PileElement[] = i === EXIT_SECTION ? [] : debris;
 
     // Reinforcement in the recess: verticals (some cut, some bent out into the
     // hall) and horizontals, in front of the panel face.
@@ -2750,13 +2795,13 @@ export function furnishRuinsChamber(map: MapBuilder, F: number): void {
       const top =
         random() < 0.45 ? ceiling - 0.4 - random() * 1.1 : ceiling - 0.08;
 
-      between(dress, [planeV, bottom, z], [planeV, top, z], 0.035, tone());
+      between(across, [planeV, bottom, z], [planeV, top, z], 0.035, tone());
     }
 
     for (let y = 0.6; y < ceiling - 0.3; y += 0.62) {
       if (random() < 0.8) {
         between(
-          dress,
+          across,
           [planeH, y + (random() - 0.5) * 0.06, z0 + 0.1 + random() * 0.5],
           [planeH, y, z1 - 0.1 - random() * 0.9],
           0.03,
@@ -2772,7 +2817,7 @@ export function furnishRuinsChamber(map: MapBuilder, F: number): void {
       const size = 0.07 + random() * 0.09;
 
       put(
-        dress,
+        across,
         "rock",
         17.98,
         0.75 + random() * 0.5,
@@ -2785,7 +2830,7 @@ export function furnishRuinsChamber(map: MapBuilder, F: number): void {
 
     for (let k = 0; k < 4; k++) {
       between(
-        dress,
+        across,
         [18.05, 0.85 + random() * 0.4, pz - 0.2 + k * 0.13],
         [
           17.84 - random() * 0.14,
@@ -2812,7 +2857,7 @@ export function furnishRuinsChamber(map: MapBuilder, F: number): void {
     }
 
     between(
-      dress,
+      across,
       [XW + 0.15, 1.35 + (i === 1 ? 0.08 : 0), z0 - 0.1],
       [XW + 0.15, 1.2 - (i === 1 ? 0.08 : 0), z1 + 0.1],
       0.12,
@@ -2823,21 +2868,21 @@ export function furnishRuinsChamber(map: MapBuilder, F: number): void {
     const lean = i % 2 ? -1 : 1;
 
     between(
-      dress,
+      across,
       [XW + 0.55, 0.05, w.z + lean * 0.5],
       [XW + 0.03, 2.3, w.z + lean * 0.35],
       0.14,
       STEEL,
       0.14,
     );
-    box(dress, XW + 0.55, 0, w.z + lean * 0.5, [0.4, 0.03, 0.4], STEEL_DARK);
+    box(across, XW + 0.55, 0, w.z + lean * 0.5, [0.4, 0.03, 0.4], STEEL_DARK);
 
     // What fell out of the recess, in front of it.
     for (let n = 0; n < 9; n++) {
       const size = 0.08 + Math.pow(random(), 1.6) * 0.34;
 
       layOn(
-        debris,
+        fallen,
         random() < 0.2 ? "slab" : "rock",
         faceIn + size * 0.5 + Math.pow(random(), 1.4) * 1.4,
         w.z + (random() - 0.5) * (w.half * 2 + 0.4),
@@ -2849,7 +2894,7 @@ export function furnishRuinsChamber(map: MapBuilder, F: number): void {
 
     for (let n = 0; n < 3; n++) {
       put(
-        debris,
+        fallen,
         "brick",
         faceIn + 0.2 + random() * 0.9,
         0.035,

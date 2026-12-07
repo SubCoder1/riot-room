@@ -114,6 +114,7 @@ import {
 } from "../combat/FireZones";
 import { ExplosionSystem } from "../combat/Explosions";
 import { FuelHazard } from "../combat/FuelHazard";
+import { BreachBarrels } from "../combat/BreachBarrels";
 import { SmokeSystem } from "../combat/Smoke";
 import { canPerceive } from "../combat/Awareness";
 import {
@@ -160,6 +161,13 @@ import { FuelSpillView } from "../vfx/FuelSpillView";
 import { ThrowAimPreview } from "../vfx/ThrowAimPreview";
 import { ThrownItemView } from "../vfx/ThrownItemView";
 import { ExplosionView } from "../vfx/ExplosionView";
+import { DRUMS_MARK_ID, RuinsExitView } from "../vfx/RuinsExitView";
+import {
+  EXIT_BARRELS,
+  PLUG_IDS,
+  exitSight,
+  type ExitSight,
+} from "../world/RuinsExit";
 import { SmokeCloudView } from "../vfx/SmokeCloudView";
 import { TacticalMap, type TeamMarker } from "../ui/TacticalMap";
 import { doorPassage } from "../world/DoorPassage";
@@ -324,6 +332,18 @@ export class Game {
   private readonly extractionMarker = new THREE.Group();
   /** Whether each generator runs (and so each lighting circuit): see PowerCircuits. */
   private readonly power = new PowerState();
+  /**
+   * The Ruins' blocked exit: its barrels and what is drawn of it.
+   */
+  private readonly breach: BreachBarrels;
+  private readonly ruinsExitView: RuinsExitView;
+  /** Where the camera looks (see ruinsExitPrompt). */
+  private readonly lookDirection = new THREE.Vector3();
+  /** Set while a barrel's own blast is being resolved. */
+  private barrelBlast = false;
+  /** The camera's shake from a blast: how strong, and when it began (ms). */
+  private shakeStrength = 0;
+  private shakeStart = 0;
   private readonly generatorView = new GeneratorView();
   /**
    * The access paint on everything that can be used (containers, the cutoff
@@ -688,6 +708,19 @@ export class Game {
       this.combat,
       this.fires,
     );
+    this.ruinsExitView = new RuinsExitView(this.accessMarks);
+    this.breach = new BreachBarrels(
+      EXIT_BARRELS,
+      this.combat,
+      this.fires,
+      this.throwWorld,
+      {
+        ignited: () => this.showNotice("BARREL ALIGHT  ·  get clear"),
+        detonate: (ownerId, at, index) =>
+          this.detonateBarrel(ownerId, at, index),
+        cleared: () => this.setExitOpen(true),
+      },
+    );
     this.smoke = new SmokeSystem(this.combat, this.throwWorld);
     this.smokeView = new SmokeCloudView(this.smoke);
     // Smoke is stopped by walls, props and the ceiling: nothing of it is drawn
@@ -712,6 +745,10 @@ export class Game {
       if (event.type === "explosion") {
         this.explosionView.spawn(
           this.explosionPoint.set(event.x, event.y, event.z),
+          // (A barrel's has fewer puffs: four go off close together.)
+          this.barrelBlast ? 1.05 : 1,
+          this.barrelBlast ? 0.55 : 1,
+          this.barrelBlast ? 0.7 : 1,
         );
         this.blastLight.position.set(event.x, event.y + 0.8, event.z);
         this.blastLight.decay = dynamicDecayAt(event.x, event.y + 0.8, event.z);
@@ -878,6 +915,7 @@ export class Game {
     this.arena.group.add(this.junkBulbs.group);
     this.arena.group.add(this.ventDrips.group);
     this.arena.group.add(this.slabDebris.group);
+    this.arena.group.add(this.ruinsExitView.group);
     // The vault entrance is collapsed from the start: its tape is torn and its
     // floodlight smashed and dark.
     this.arena.setBreached(true);
@@ -1239,6 +1277,7 @@ export class Game {
     // ----------------------------------------------------------
 
     this.arena.update(dt);
+    this.ruinsExitView.update(dt, this.breach, this.arena.lightningLevel);
     this.updateFlameLight();
     this.updateFireLights();
     this.updateBlastLight(dt);
@@ -1505,7 +1544,9 @@ export class Game {
                           ? this.powerPrompt()
                           : this.noticePrompt()
                             ? this.noticePrompt()
-                            : this.player.ladderInReach()
+                            : this.ruinsExitPrompt()
+                              ? this.ruinsExitPrompt()
+                              : this.player.ladderInReach()
                               ? "PRESS {E} TO CLIMB"
                               : "";
 
@@ -1650,6 +1691,11 @@ export class Game {
     // (A running generator is nothing to a thug: it is not lit up for one.)
     if (g && (!this.power.isOn(g.circuit) || canShutDown(this.localRole))) {
       return generatorMarkId(g.id);
+    }
+
+    // The exit's drums, looked at from close by.
+    if (this.exitInSight() === "barrel") {
+      return DRUMS_MARK_ID;
     }
 
     return null;
@@ -3082,7 +3128,6 @@ export class Game {
     const tubeLevels = this.chamberGlow.update(performance.now() / 1000);
 
     for (const [id, tube] of [
-      ["indicator-ruins-chamber-mid", 2],
       ["indicator-ruins-chamber-far", 4],
       ["indicator-ruins-chamber-east", 5],
     ] as const) {
@@ -3101,6 +3146,134 @@ export class Game {
 
   private circuitOfGenerator(id: string): Circuit {
     return PowerState.circuitOfGenerator(id) ?? "interior";
+  }
+
+  // ------------------------------------------------------- the Ruins' exit
+
+  /** One of the exit's barrels goes off: an ordinary blast where it stood. */
+  private detonateBarrel(
+    ownerId: string,
+    at: THREE.Vector3,
+    index: number,
+  ): void {
+    const barrel = EXIT_BARRELS[index];
+
+    // (Its own block goes first: the blast starts inside it.)
+    this.collision.setOpen(barrel.id, true);
+    this.barrelBlast = true;
+
+    try {
+      this.explosions.detonate(ownerId, at);
+    } finally {
+      this.barrelBlast = false;
+    }
+
+    this.addShake(this.blastReach(barrel));
+  }
+
+  /** The rubble that stops the exit is gone from the collision (or back). */
+  private setExitOpen(open: boolean): void {
+    for (const id of PLUG_IDS) {
+      this.collision.setOpen(id, open);
+    }
+
+    if (open) {
+      this.showNotice("The way to the ground floor is open");
+    }
+  }
+
+  /** A new round: the rubble and the barrels stand again. */
+  private resetRuinsExit(): void {
+    this.breach.reset();
+    this.ruinsExitView.reset();
+    this.setExitOpen(false);
+
+    for (const barrel of EXIT_BARRELS) {
+      this.collision.setOpen(barrel.id, false);
+    }
+  }
+
+  /** How strongly something at the exit reaches the player (0 to 1). */
+  private blastReach(at: { x: number; y: number; z: number }): number {
+    const away = this.player.position.distanceTo(
+      this.explosionPoint.set(at.x, at.y, at.z),
+    );
+
+    return THREE.MathUtils.clamp(1 - (away - 3) / 28, 0.08, 1);
+  }
+
+  private addShake(strength: number): void {
+    const now = performance.now();
+    const left = this.shakeStrength * this.shakeFade(now);
+
+    this.shakeStrength = Math.min(Math.max(strength, left + strength * 0.3), 1);
+    this.shakeStart = now;
+  }
+
+  private shakeFade(now: number): number {
+    const t = (now - this.shakeStart) / 1000;
+
+    return t >= 0.6 ? 0 : (1 - t / 0.6) ** 2;
+  }
+
+  /** A short jolt of the view (the camera is placed afresh every frame). */
+  private applyShake(): void {
+    if (this.shakeStrength <= 0) {
+      return;
+    }
+
+    const now = performance.now();
+    const amount = this.shakeStrength * this.shakeFade(now);
+
+    if (amount <= 0) {
+      this.shakeStrength = 0;
+
+      return;
+    }
+
+    const t = now / 1000;
+    const camera = this.renderer.camera;
+
+    camera.position.x += Math.sin(t * 83) * 0.035 * amount;
+    camera.position.y += Math.sin(t * 97 + 1.3) * 0.03 * amount;
+    camera.rotateZ(Math.sin(t * 71 + 0.4) * 0.022 * amount);
+    camera.rotateX(Math.sin(t * 59 + 2.1) * 0.016 * amount);
+  }
+
+  private showNotice(text: string): void {
+    this.fuelNotice = text;
+    this.fuelNoticeUntil = performance.now() + 2200;
+  }
+
+  /** Which of the still-bricked exit's parts is looked at from close by. */
+  private exitInSight(): ExitSight {
+    if (this.breach.phase !== "sealed" || this.playerCombatant.isDead()) {
+      return null;
+    }
+
+    const camera = this.renderer.camera;
+
+    return exitSight(
+      camera.position,
+      camera.getWorldDirection(this.lookDirection),
+      this.player.position.y - this.player.eyeHeight,
+    );
+  }
+
+  /**
+   * What the bricked exit or one of its barrels is, when looked at from close
+   * by ("" otherwise). It tells; nothing here is pressed.
+   */
+  private ruinsExitPrompt(): string {
+    const sight = this.exitInSight();
+
+    if (!sight) {
+      return "";
+    }
+
+    return sight === "barrel"
+      ? "FUEL BARRELS  ·  set one alight to blow the wall"
+      : "MARKED FOR DEMOLITION  ·  set the barrels beside it alight";
   }
 
   /** The short message after using a generator's panel, while it lasts. */
@@ -4072,6 +4245,7 @@ export class Game {
     this.projectiles.update(dt);
     this.fires.update(dt);
     this.fuelHazard.update();
+    this.breach.update(dt);
     this.smoke.update(dt);
     this.combatDebug.update(this.combat);
   }
@@ -4260,6 +4434,7 @@ export class Game {
     this.projectiles.clear();
     this.fires.clear();
     this.fuelHazard.reset();
+    this.resetRuinsExit();
     this.smoke.clear();
     this.throwStance.reset();
     this.playerCombatant.health.reset();
@@ -4458,6 +4633,7 @@ export class Game {
     if (this.isThirdPerson) {
       this.character.clipBodyBehindEye(null, 0);
       this.updateThirdPersonCamera();
+      this.applyShake();
 
       return;
     }
@@ -4468,6 +4644,7 @@ export class Game {
       this.renderer.camera.position,
       this.player.yaw,
     );
+    this.applyShake();
   }
 
   // ============================================================
@@ -4730,6 +4907,8 @@ export class Game {
     this.junkBulbs.dispose();
     this.fuelSpillView.dispose();
     this.fuelHazard.dispose();
+    this.breach.dispose();
+    this.ruinsExitView.dispose();
     this.ventDrips.dispose();
     this.slabDebris.dispose();
     this.generatorView.dispose();

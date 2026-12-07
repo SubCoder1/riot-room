@@ -83,6 +83,12 @@ const TASK_LENS: Readonly<Record<string, { w: number; h: number; round?: boolean
   "light-power-room-work": { w: 0.18, h: 0.2 },
 };
 
+/**
+ * Halogen heads held level on their brackets: tipped steeply down, a head
+ * turned the shortest way onto its aim hung crooked.
+ */
+const LEVEL_HEADS: ReadonlySet<string> = new Set(["halogen-wall-ruins-exit"]);
+
 const housing = new THREE.MeshStandardMaterial({
   color: 0x14171b,
   roughness: 0.6,
@@ -120,7 +126,10 @@ export function createFixtureGlow(light: LightDefinition): THREE.Group | null {
 
   // A mast head's lens is wider than it is tall: its width runs level, along
   // the wall, whichever way the head is aimed.
-  if (!light.id.startsWith("halogen-") && Math.abs(aim.y) < 0.98) {
+  if (
+    (!light.id.startsWith("halogen-") || LEVEL_HEADS.has(light.id)) &&
+    Math.abs(aim.y) < 0.98
+  ) {
     const across = new THREE.Vector3(0, 1, 0).cross(aim).normalize();
 
     group.quaternion.setFromRotationMatrix(

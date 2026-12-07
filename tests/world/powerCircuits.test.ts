@@ -232,7 +232,6 @@ describe("The lamps follow their circuit", () => {
     const ruins = [
       "indicator-ruins-pit",
       "indicator-ruins-entrance",
-      "indicator-ruins-chamber-mid",
       "indicator-ruins-chamber-east",
       "indicator-ruins-chamber-far",
     ];

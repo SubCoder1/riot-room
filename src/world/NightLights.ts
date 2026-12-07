@@ -32,6 +32,16 @@ export const LAMP = {
   green: 0x4fd98a,
 } as const;
 
+/**
+ * How strong the light in the Ruins' chamber is, as a share of what it was
+ * first set at: its two lamps, the small glows of its Venom plant and the cast
+ * of its fire drum. Turn this to make it darker or lighter. (The ambient light
+ * that fills its shadows has its own share in LightRegions. Not scaled: the red
+ * lamp over the exit, the lightning, and what glows only to be looked at, such
+ * as the tubes, the vats and the flame.)
+ */
+export const CHAMBER_LIGHT = 0.6;
+
 export const EXTRA_LAMPS: LightDefinition[] = [
   // A dim cool emergency light low in the Ruins' pit, so the lower floor is
   // not black under the walkway: a small pool, not a lit room.
@@ -58,30 +68,20 @@ export const EXTRA_LAMPS: LightDefinition[] = [
     intensity: 34,
     distance: 11,
   },
-  // The Ruins' chamber (see RuinsChamber): three lamps (the rail holds 34 in
-  // all), one over the hall and vestibule, one in the extension, one at
-  // the far end; no shadows (the room's light
-  // region keeps each inside it). Each stands for the fluorescent tubes hung
-  // over it, hung just under the tubes' height so the light spills over the
-  // beams, pipes and piers round them and falls off into the dark. All three
-  // are the same deep industrial green, the Venom facility's (no red is left
-  // in the chamber): rich but weak, so the shadows stay dark.
-  {
-    id: "indicator-ruins-chamber-mid",
-    x: 24.3,
-    y: 2.65,
-    z: -4.8,
-    color: LAMP.venomTube,
-    intensity: 10,
-    distance: 14,
-  },
+  // The Ruins' chamber (see RuinsChamber): two lamps, one in the extension and
+  // one at the far end (the tubes by the blocked exit are dead, and no lamp
+  // stands over them); no shadows (the room's light region keeps each inside
+  // it). Each stands for the fluorescent tubes hung over it, hung just under
+  // the tubes' height so the light spills over the beams, pipes and piers
+  // round them and falls off into the dark. Both are the same deep industrial
+  // green, the Venom facility's: rich but weak, so the shadows stay dark.
   {
     id: "indicator-ruins-chamber-east",
     x: 34.0,
     y: 2.65,
     z: -1.9,
     color: LAMP.venomTube,
-    intensity: 10.5,
+    intensity: 10.5 * CHAMBER_LIGHT,
     distance: 14,
   },
   {
@@ -92,7 +92,7 @@ export const EXTRA_LAMPS: LightDefinition[] = [
     color: LAMP.venomTube,
     // (The storage bay under it has to be read: its rack and bench and the
     // cases on them.)
-    intensity: 9,
+    intensity: 9 * CHAMBER_LIGHT,
     distance: 11,
   },
   {
@@ -152,6 +152,20 @@ export const EXTRA_LAMPS: LightDefinition[] = [
     target: { x: -6.6, y: 6.6, z: 20.8 },
     angle: 0.75,
   },
+  {
+    id: "halogen-wall-ruins-exit",
+    // The same bracketed head as the spawn yard's, on the ground-floor face of
+    // the Ruins' wall between the blocked exit and the vent's grille, tipped
+    // out and down at what has come off the wall (its feed: PowerGrid).
+    x: 17.62,
+    y: 3.2,
+    z: -1.85,
+    color: 0xffc27a,
+    intensity: 34,
+    distance: 8,
+    target: { x: 16.0, y: 0.1, z: -3.1 },
+    angle: 0.82,
+  },
 ];
 
 /**
@@ -165,6 +179,8 @@ export const WALL_LAMPS: Record<string, [number, number]> = {
   "halogen-wall-room-armory": [-1, 0],
   // On the spawn yard's east wall (the wall is toward +x).
   "halogen-wall-spawn": [1, 0],
+  // On the Ruins' wall beside the blocked exit.
+  "halogen-wall-ruins-exit": [1, 0],
 };
 
 /** Floodlights left off (nobody switched them on tonight). */

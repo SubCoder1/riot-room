@@ -76,6 +76,7 @@ import {
 import { furnishRuins } from "./RuinsRoom";
 import { furnishVaultCase } from "./VaultCase";
 import { furnishSpawnAreas } from "./SpawnAreas";
+import { furnishRuinsExit } from "./RuinsExit";
 import { furnishShotBlocks } from "./ShotBlocks";
 import { furnishStairDetails } from "./StairDetails";
 import { furnishWarehouse } from "./Warehouse";
@@ -1064,6 +1065,9 @@ function createUpperFloor(): ArenaLayout {
   // The Warehouse's hanging tube lights.
   furnishHangingTubes(map, F);
   furnishShotBlocks(map, F);
+  // The Ruins' blocked exit onto the ground floor (the opening itself is cut
+  // by the chamber).
+  furnishRuinsExit(map);
 
   // Yard: a few scattered props with wide lanes between them (the vent
   // tunnel runs along x -13.6 to -12.4, left clear).
