@@ -972,6 +972,7 @@ export class Game {
     THREE.Cache.enabled = false;
 
     report("Compiling shaders", 2);
+    await this.warmUpPrompt();
     await this.warmUp();
     // (After the warm-up: it shows everything and culls nothing while it runs.)
     await this.startRoomVisibility();
@@ -1475,12 +1476,7 @@ export class Game {
       }
     }
 
-    if (!this.climbPrompt) {
-      this.climbPrompt = document.createElement("div");
-      this.climbPrompt.className = "climb-prompt";
-      document.body.appendChild(this.climbPrompt);
-    }
-
+    const prompt = this.promptElement();
     const text = this.player.isClimbing
       ? this.player.hasShutHatch
         ? "PRESS {E} TO OPEN HATCH"
@@ -1513,26 +1509,66 @@ export class Game {
                               ? "PRESS {E} TO CLIMB"
                               : "";
 
-    // A key in braces, {E}, is drawn in the key colour.
-    if (this.climbPrompt.dataset.text !== text) {
-      this.climbPrompt.dataset.text = text;
-      this.climbPrompt.replaceChildren(
-        ...text.split(/(\{[^}]+\})/).map((part) => {
-          if (!/^\{[^}]+\}$/.test(part)) {
-            return document.createTextNode(part);
-          }
-
-          const key = document.createElement("b");
-
-          key.textContent = part.slice(1, -1);
-
-          return key;
-        }),
-      );
+    if (prompt.dataset.text !== text) {
+      this.writePrompt(text);
     }
 
-    this.climbPrompt.style.visibility = text ? "visible" : "hidden";
+    prompt.style.visibility = text ? "visible" : "hidden";
     this.updateAccessMarks(armoryText !== null);
+  }
+
+  /** The one box the game's hints and messages are written in. */
+  private promptElement(): HTMLElement {
+    if (!this.climbPrompt) {
+      this.climbPrompt = document.createElement("div");
+      this.climbPrompt.className = "climb-prompt";
+      document.body.appendChild(this.climbPrompt);
+    }
+
+    return this.climbPrompt;
+  }
+
+  /** Writes the box: a key in braces, {E}, is drawn in the key colour. */
+  private writePrompt(text: string): void {
+    const prompt = this.promptElement();
+
+    prompt.dataset.text = text;
+    prompt.replaceChildren(
+      ...text.split(/(\{[^}]+\})/).map((part) => {
+        if (!/^\{[^}]+\}$/.test(part)) {
+          return document.createTextNode(part);
+        }
+
+        const key = document.createElement("b");
+
+        key.textContent = part.slice(1, -1);
+
+        return key;
+      }),
+    );
+  }
+
+  /**
+   * Draws that box once, all but invisible, while loading. The first one a
+   * browser draws makes it build GPU programs for the soft shadow and round
+   * corners, which froze play for up to a second (as the first drum at the
+   * Ruins' exit caught).
+   */
+  private async warmUpPrompt(): Promise<void> {
+    const prompt = this.promptElement();
+
+    this.writePrompt("PRESS {E}  ·  loading");
+    // (Over the loading screen, so that it is really drawn.)
+    prompt.style.zIndex = "10000";
+    prompt.style.opacity = "0.01";
+    prompt.style.visibility = "visible";
+
+    for (let frame = 0; frame < 3; frame++) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+
+    prompt.style.cssText = "";
+    this.writePrompt("");
   }
 
   /**
