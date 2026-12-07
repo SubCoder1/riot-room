@@ -473,16 +473,16 @@ export class ArmoryMechanismView {
     const H = ARMORY.DOOR_HEIGHT;
     const T = ARMORY.DOOR_THICKNESS;
     const cx = 0.02 + W / 2;
-    // Dark painted steel, olive-grey and matt: gunmetal frame, a little
+    // Very dark painted steel, olive-grey and matt: gunmetal frame, a little
     // lighter where the paint has worn from the edges, grime low down, and a
     // few small patches of rust. (Matt, with a trace of light of its own, so it
     // is read against the dark walls without a lamp on it.)
-    const plate = track(doorSteel(0x3d4239));
-    const border = track(doorSteel(0x32372f));
-    const rib = track(doorSteel(0x373c33));
-    const edge = track(doorSteel(0x5c6155));
-    const grime = track(doorSteel(0x1f221d));
-    const rust = track(doorSteel(0x4a3224));
+    const plate = track(doorSteel(0x282b25));
+    const border = track(doorSteel(0x21241f));
+    const rib = track(doorSteel(0x242721));
+    const edge = track(doorSteel(0x3c3f37));
+    const grime = track(doorSteel(0x141613));
+    const rust = track(doorSteel(0x302117));
     const worn = track(steel(0x55524c, 0.8, 0.5));
     const bright = track(steel(0x77746c, 0.6, 0.7));
     const frame = border;
@@ -717,13 +717,13 @@ export class ArmoryMechanismView {
     // and trim stay as they are).
     const sill = new THREE.Mesh(
       track(new THREE.BoxGeometry(2.2, 0.05, 0.5)),
-      track(doorSteel(0x2a2e2a)),
+      track(doorSteel(0x1b1e1b)),
     );
 
     sill.position.set(-26.0, ARMORY.FLOOR + 0.025, ARMORY.DOOR_Z);
     this.group.add(sill);
 
-    const post = track(doorSteel(0x282c29));
+    const post = track(doorSteel(0x1a1d1b));
     const FRAME_Z = ARMORY.DOOR_Z + 0.2;
 
     for (const x of [-27.07, -24.93]) {
