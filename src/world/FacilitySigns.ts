@@ -26,7 +26,9 @@ export type SignDesign =
   /** The old plant's own wing sign, older than everything else here. */
   | "gotham"
   /** The containment unit's notice. */
-  | "containment";
+  | "containment"
+  /** The high-voltage warning by switchgear. */
+  | "electrical";
 
 export interface SignDefinition {
   id: string;
@@ -68,6 +70,7 @@ const SIZE: Record<SignDesign, [number, number]> = {
   floor: [512, 256],
   gotham: [512, 256],
   containment: [512, 256],
+  electrical: [256, 256],
 };
 
 const YELLOW = "#b89a2e";
@@ -355,6 +358,33 @@ function print(
       text(g, "SUBJECT ISOLATION  ·  LEVEL 4", w * 0.6, h * 0.53, 30, BLACK, w * 0.7);
       text(g, "TWO STAFF MINIMUM AT ALL TIMES", w * 0.6, h * 0.71, 24, BLACK, w * 0.7);
       text(g, "DO NOT OPEN WHILE OCCUPIED", w * 0.6, h * 0.86, 24, BLACK, w * 0.7);
+      break;
+    }
+
+    case "electrical": {
+      // A warning triangle with a bolt through it, the words under it.
+      g.fillStyle = YELLOW;
+      g.fillRect(0, 0, w, h);
+      g.strokeStyle = BLACK;
+      g.lineWidth = 14;
+      g.beginPath();
+      g.moveTo(w / 2, h * 0.09);
+      g.lineTo(w * 0.82, h * 0.64);
+      g.lineTo(w * 0.18, h * 0.64);
+      g.closePath();
+      g.stroke();
+      g.fillStyle = BLACK;
+      g.beginPath();
+      g.moveTo(w * 0.54, h * 0.23);
+      g.lineTo(w * 0.42, h * 0.45);
+      g.lineTo(w * 0.5, h * 0.45);
+      g.lineTo(w * 0.45, h * 0.6);
+      g.lineTo(w * 0.59, h * 0.38);
+      g.lineTo(w * 0.51, h * 0.38);
+      g.closePath();
+      g.fill();
+      text(g, "DANGER", w / 2, h * 0.76, 46, BLACK, w - 30);
+      text(g, "HIGH VOLTAGE", w / 2, h * 0.9, 32, BLACK, w - 30);
       break;
     }
   }

@@ -10,7 +10,7 @@ import { groundPieces } from "./DebrisGround";
 import { Pieces, rng } from "./FittingPieces";
 import type { MapBuilder } from "./MapParts";
 import { meshExtent } from "./PileMeshes";
-import { crate, drum, pallet } from "./StorageRoom";
+import { carton, crate, drum, pallet } from "./StorageRoom";
 
 /**
  * The Ruins' chamber: an abandoned underground service hall of a building that
@@ -135,8 +135,7 @@ export const RUINS_CHAMBER = {
 
 /**
  * The far end's storage bay (x 20.9 to 27.1, z 6 to 11.7): where its pieces
- * stand. The props are built from these, and so are the mission containers'
- * places (ContainerSlots), so the two cannot drift apart.
+ * stand.
  */
 export const FAR_STORE = {
   /** The back wall's face, and the deck tops of the rack on it. */
@@ -389,6 +388,378 @@ const solid = (
 ): void => {
   list.push({ minX, maxX, minZ, maxZ, top, exact: true });
 };
+
+/**
+ * What the people who worked in the storage bay left behind: more on the rack
+ * and the bench, a trolley and equipment cases against the back wall, the
+ * wiring and pipework up the walls and a little litter along them. The middle
+ * stays open. All set by hand (no random numbers, so nothing else moves).
+ * Returns what stops a body or hangs on a wall.
+ */
+function dressStoreBay(p: Pieces, ceiling: number): ChamberBox[] {
+  const { back, levels, rack, bench } = FAR_STORE;
+  const boxes: ChamberBox[] = [];
+  const CASE = 0x4c5a48;
+  const CASE_WORN = 0x57544c;
+  const CABINET = 0x444c54;
+  const DARK = 0x262b29;
+  const FITTING = 0x8a8e88;
+  const PAPER = 0x8e8a76;
+  const AMBER = 0x6a4a28;
+  const PLASTIC = 0x8c9288;
+  const RAG = 0x5a4a3a;
+  const SHARD = 0x7f928a;
+  const RUSTED = 0x5e3a26;
+  /** A loose coil lying flat. */
+  const coil = (
+    x: number,
+    y: number,
+    z: number,
+    r: number,
+    d: number,
+    color: number,
+  ): void =>
+    run(
+      p,
+      Array.from({ length: 11 }, (_, k): V3 => {
+        const a = (k / 10) * Math.PI * 2;
+
+        return [x + Math.cos(a) * r, y, z + Math.sin(a) * r];
+      }),
+      d,
+      color,
+    );
+
+  // ---- On the rack: past the tube a taped carton with a tin on it; on the
+  // middle deck of the other bay a lidded parts bin, reagent bottles, a
+  // plastic can, a spanner and a pair of pliers.
+  const deck = levels[1];
+  const zMid = back - rack.depth / 2;
+  const zf = back - rack.depth;
+
+  carton(p, 22.45, deck, zMid + 0.02, 0.27, 0.3, 0.2, Math.PI + 0.1, 0x6a5638);
+  p.post(22.43, deck + 0.204, zMid, 0.08, 0.09, FITTING);
+
+  p.box(24.38, deck, zMid, 0.42, 0.2, 0.34, CASE_WORN, 0.08);
+  p.box(24.38, deck + 0.2, zMid, 0.44, 0.03, 0.36, DARK, 0.08);
+  p.box(24.4, deck + 0.06, zMid - 0.176, 0.16, 0.08, 0.004, PAPER, 0.08);
+
+  for (const [x, z, h, d] of [
+    [23.67, zMid - 0.04, 0.2, 0.09],
+    [23.81, zMid + 0.08, 0.15, 0.07],
+  ] as const) {
+    p.post(x, deck, z, h, d, AMBER);
+    p.post(x, deck + h * 0.3, z, h * 0.35, d + 0.004, PAPER);
+    p.post(x, deck + h, z, 0.035, d * 0.5, DARK);
+  }
+
+  p.box(23.99, deck, zMid + 0.04, 0.14, 0.24, 0.18, PLASTIC, -0.12);
+  p.box(23.99, deck + 0.24, zMid + 0.07, 0.04, 0.035, 0.09, PLASTIC, -0.12);
+  p.post(23.98, deck + 0.24, zMid - 0.01, 0.04, 0.045, DARK);
+  p.box(24.0, deck + 0.07, zMid - 0.055, 0.09, 0.09, 0.004, HAZARD, -0.12);
+  p.box(23.72, deck, zf + 0.09, 0.2, 0.012, 0.028, FITTING, 0.4);
+  p.box(23.81, deck, zf + 0.052, 0.05, 0.012, 0.055, FITTING, 0.4);
+  p.box(24.1, deck, zf + 0.09, 0.15, 0.012, 0.016, 0x6a2a22, 0.25);
+  p.box(24.1, deck + 0.004, zf + 0.09, 0.15, 0.012, 0.016, 0x6a2a22, -0.22);
+
+  // ---- A trolley pushed to the back wall beside the rack: a toolbox, a
+  // meter with its lead hanging and a flange on top; canisters and a coil of
+  // hose on the shelf below.
+  const cart = { x: 25.4, z: 11.38, w: 0.86, d: 0.48, top: 0.8 };
+  const cx0 = cart.x - cart.w / 2;
+  const cx1 = cart.x + cart.w / 2;
+  const cz0 = cart.z - cart.d / 2;
+  const cz1 = cart.z + cart.d / 2;
+
+  for (const x of [cx0 + 0.03, cx1 - 0.03]) {
+    for (const z of [cz0 + 0.03, cz1 - 0.03]) {
+      p.post(x, 0.1, z, cart.top - 0.1, 0.035, CABINET);
+      p.bar(x, 0.055, z, 0.045, 0.11, DARK, Math.PI / 2);
+    }
+  }
+
+  for (const y of [0.26, cart.top]) {
+    p.box(cart.x, y - 0.025, cart.z, cart.w, 0.025, cart.d, CABINET);
+
+    for (const z of [cz0 + 0.008, cz1 - 0.008]) {
+      p.box(cart.x, y, z, cart.w, 0.04, 0.016, DARK);
+    }
+  }
+
+  for (const z of [cz0 + 0.05, cz1 - 0.05]) {
+    p.box(cx1 + 0.04, cart.top + 0.03, z, 0.09, 0.025, 0.025, FITTING);
+  }
+
+  p.box(cx1 + 0.085, cart.top + 0.03, cart.z, 0.03, 0.03, cart.d - 0.07, DARK);
+  toolbox(p, cart.x - 0.15, cart.top, cart.z + 0.04, 0.1);
+  p.box(25.6, cart.top, 11.31, 0.14, 0.07, 0.2, DARK, -0.3);
+  p.box(25.6, cart.top + 0.07, 11.33, 0.09, 0.006, 0.07, PAPER, -0.3);
+  run(
+    p,
+    [
+      [25.63, 0.84, 11.22],
+      [25.7, 0.84, 11.12],
+      [25.73, 0.58, 11.1],
+      [25.68, 0.43, 11.12],
+    ],
+    0.012,
+    0x6a2a22,
+  );
+  p.post(25.72, cart.top, 11.5, 0.035, 0.14, FITTING);
+  p.post(25.72, cart.top + 0.035, 11.5, 0.004, 0.06, DARK);
+  sealedCanister(p, 25.14, 0.26, 11.38, 0.16, 0.3);
+  sealedCanister(p, 25.34, 0.26, 11.45, 0.13, 0.22);
+  coil(25.62, 0.275, 11.38, 0.13, 0.03, 0x262a26);
+  coil(25.61, 0.303, 11.39, 0.11, 0.03, 0x262a26);
+  solid(boxes, cx0, cx1 + 0.1, cz0, cz1, 0.86);
+
+  // ---- Two equipment cases stacked in the other back corner, each with a lid
+  // seam, steel corners, latches and a stencilled plate.
+  const equipmentCase = (
+    x: number,
+    bottom: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+    ry: number,
+    tone: number,
+  ): void => {
+    const at = (u: number, v: number): [number, number] => [
+      x + u * Math.cos(ry) + v * Math.sin(ry),
+      z - u * Math.sin(ry) + v * Math.cos(ry),
+    ];
+
+    p.box(x, bottom, z, w, h, d, tone, ry);
+    p.box(x, bottom + h * 0.72, z, w + 0.008, 0.012, d + 0.008, DARK, ry);
+
+    for (const u of [-1, 1]) {
+      for (const v of [-1, 1]) {
+        const [px, pz] = at(u * (w / 2 - 0.018), v * (d / 2 - 0.018));
+
+        p.box(px, bottom, pz, 0.046, h + 0.006, 0.046, DARK, ry);
+      }
+
+      const [lx, lz] = at(u * w * 0.24, -d / 2 - 0.007);
+
+      p.box(lx, bottom + h * 0.62, lz, 0.045, 0.08, 0.012, FITTING, ry);
+    }
+
+    const [sx, sz] = at(0, -d / 2 - 0.003);
+
+    p.box(sx, bottom + h * 0.22, sz, w * 0.3, h * 0.26, 0.004, PAPER, ry);
+    p.box(x, bottom + h, z, w * 0.34, 0.025, 0.035, DARK, ry);
+  };
+
+  equipmentCase(21.46, 0, 11.38, 0.74, 0.46, 0.5, 0.05, CASE);
+  equipmentCase(21.4, 0.46, 11.4, 0.5, 0.26, 0.36, -0.16, CASE_WORN);
+  solid(boxes, 21.07, 21.85, 11.1, 11.66, 0.46);
+  solid(boxes, 21.13, 21.68, 11.18, 11.62, 0.74);
+
+  // ---- Wiring across the back wall: a conduit run high up, down to a small
+  // panel over the trolley and to a junction box over the cases, whose cable
+  // hangs to the floor; a second box by the east corner, its lead cut.
+  const high = 2.95;
+  const wz = back - 0.04;
+
+  run(
+    p,
+    [
+      [21.55, high, wz],
+      [26.9, high, wz],
+    ],
+    0.05,
+    CABINET,
+    false,
+  );
+
+  for (const x of [21.9, 22.9, 24.0, 25.0, 26.1]) {
+    p.box(x, high - 0.035, back - 0.025, 0.05, 0.07, 0.05, DARK);
+  }
+
+  run(
+    p,
+    [
+      [25.45, high, wz],
+      [25.45, 1.98, wz],
+    ],
+    0.045,
+    CABINET,
+    false,
+  );
+  p.box(25.45, 1.38, back - 0.065, 0.46, 0.6, 0.13, CABINET);
+  p.box(25.45, 1.41, back - 0.134, 0.4, 0.54, 0.008, 0x4f5860);
+  p.box(25.6, 1.62, back - 0.145, 0.03, 0.1, 0.014, FITTING);
+  p.box(25.36, 1.74, back - 0.14, 0.13, 0.1, 0.004, DARK);
+  p.box(25.36, 1.752, back - 0.143, 0.1, 0.075, 0.004, PAPER);
+  p.box(25.57, 1.81, back - 0.14, 0.08, 0.08, 0.004, HAZARD);
+
+  for (let k = 0; k < 3; k++) {
+    p.box(25.38, 1.47 + k * 0.04, back - 0.14, 0.18, 0.01, 0.004, DARK);
+  }
+
+  boxes.push({
+    minX: 25.22,
+    maxX: 25.68,
+    minZ: back - 0.15,
+    maxZ: back,
+    bottom: 1.38,
+    top: 1.98,
+    exact: true,
+  });
+
+  run(
+    p,
+    [
+      [21.55, high, wz],
+      [21.55, 2.33, wz],
+    ],
+    0.045,
+    CABINET,
+    false,
+  );
+  p.box(21.55, 2.05, back - 0.06, 0.24, 0.28, 0.12, CABINET);
+  p.box(21.55, 2.09, back - 0.123, 0.18, 0.2, 0.006, 0x4f5860);
+  run(
+    p,
+    [
+      [21.62, 2.05, 11.62],
+      [21.76, 1.5, 11.66],
+      [21.74, 0.95, 11.66],
+      [21.9, 0.45, 11.62],
+      [21.92, 0.02, 11.42],
+      [22.0, 0.02, 11.05],
+    ],
+    0.026,
+    0x1c1e22,
+  );
+  p.box(26.55, high - 0.09, back - 0.05, 0.18, 0.18, 0.1, CABINET);
+  run(
+    p,
+    [
+      [26.55, 2.86, 11.62],
+      [26.62, 2.4, 11.64],
+      [26.54, 2.02, 11.65],
+      [26.6, 1.78, 11.6],
+    ],
+    0.022,
+    0x1c1e22,
+  );
+
+  // ---- An old service pipe along the east wall, up into the ceiling, with a
+  // valve and its hand wheel.
+  run(
+    p,
+    [
+      [27.03, ceiling, 8.9],
+      [27.03, 2.35, 8.9],
+      [27.03, 2.35, back - 0.04],
+    ],
+    0.09,
+    0x6a5a48,
+    false,
+  );
+
+  for (const z of [9.5, 10.85]) {
+    p.box(27.07, 2.28, z, 0.06, 0.14, 0.05, DARK);
+  }
+
+  p.post(27.03, 2.28, 10.2, 0.14, 0.13, DARK);
+  p.bar(26.95, 2.35, 10.2, 0.1, 0.025, FITTING);
+  p.bar(26.9, 2.35, 10.2, 0.018, 0.17, 0x5a2c26);
+
+  // ---- Between the bench and the pallets: stock lengths leaning on the wall,
+  // and a bucket with a rag over its rim.
+  for (const [x, z, top, tz, d, color] of [
+    [26.82, 9.1, 1.55, 9.14, 0.045, 0x6a5a48],
+    [26.78, 9.22, 1.3, 9.2, 0.032, FITTING],
+    [26.86, 9.33, 1.18, 9.42, 0.05, RUSTED],
+  ] as const) {
+    run(
+      p,
+      [
+        [x, 0.02, z],
+        [27.07, top, tz],
+      ],
+      d,
+      color,
+      false,
+    );
+  }
+
+  solid(boxes, 26.76, 27.1, 9.05, 9.46, 1.2);
+  p.post(26.86, 0, 9.74, 0.27, 0.27, 0x4a5048);
+  p.post(26.86, 0.25, 9.74, 0.02, 0.29, DARK);
+  p.post(26.86, 0.268, 9.74, 0.004, 0.24, 0x101210);
+  p.box(26.76, 0.27, 9.7, 0.14, 0.02, 0.12, RAG, 0.5);
+  solid(boxes, 26.72, 27.0, 9.6, 9.88, 0.29);
+
+  // ---- On the bench: a motor taken out, a hammer, a rag and a tray of nuts;
+  // a coil of wire hung on the pegboard.
+  const { top } = bench;
+
+  p.box(26.84, top, 7.4, 0.16, 0.02, 0.22, DARK);
+  p.bar(26.84, top + 0.105, 7.4, 0.28, 0.18, CASE_WORN, Math.PI / 2);
+  p.bar(26.84, top + 0.105, 7.56, 0.04, 0.13, DARK, Math.PI / 2);
+  p.bar(26.84, top + 0.105, 7.62, 0.09, 0.035, FITTING, Math.PI / 2);
+  p.box(26.6, top, 7.72, 0.26, 0.025, 0.03, 0x5a4632, 0.9);
+  p.box(26.68, top, 7.62, 0.045, 0.045, 0.11, DARK, 0.9);
+  p.box(26.58, top, 7.97, 0.16, 0.014, 0.13, RAG, 0.6);
+  p.box(26.78, top, 8.1, 0.28, 0.012, 0.2, CABINET, -0.15);
+
+  for (const [x, z] of [
+    [26.72, 8.07],
+    [26.8, 8.14],
+    [26.85, 8.05],
+  ] as const) {
+    p.chunk(x, top + 0.012, z, 0.035, FITTING);
+  }
+
+  run(
+    p,
+    Array.from({ length: 11 }, (_, k): V3 => {
+      const a = (k / 10) * Math.PI * 2;
+
+      return [27.05, 1.32 + Math.sin(a) * 0.1, 7.62 + Math.cos(a) * 0.1];
+    }),
+    0.022,
+    0x1c1e22,
+  );
+
+  // ---- Litter along the walls (all flat and low: nothing to trip on): a
+  // cable coil under the distribution board, papers, dropped nuts, a bent
+  // bracket, a broken reagent bottle, a split slat and a pipe offcut.
+  coil(21.38, 0.018, 7.55, 0.2, 0.035, 0x1c1e22);
+  coil(21.4, 0.048, 7.52, 0.17, 0.035, 0x1c1e22);
+  p.box(21.55, 0.001, 8.0, 0.21, 0.003, 0.29, 0x77725f, 0.5);
+  p.box(21.78, 0.003, 7.82, 0.21, 0.003, 0.29, 0x6a6656, -0.3);
+
+  for (const [x, z, size] of [
+    [26.2, 7.15, 0.04],
+    [26.29, 7.04, 0.03],
+    [26.14, 7.31, 0.032],
+  ] as const) {
+    p.chunk(x, 0, z, size, FITTING);
+  }
+
+  p.box(26.2, 0, 8.95, 0.26, 0.02, 0.05, RUSTED, 0.7);
+  p.box(26.3, 0, 8.87, 0.05, 0.1, 0.02, RUSTED, 0.7);
+  p.bar(25.02, 0.035, 10.88, 0.13, 0.07, AMBER, 0.8);
+
+  for (const [x, z, w, ry] of [
+    [24.9, 10.8, 0.07, 0.3],
+    [25.13, 10.82, 0.05, 1.4],
+    [24.97, 10.98, 0.045, 2.2],
+    [25.2, 10.95, 0.03, 0.8],
+  ] as const) {
+    p.box(x, 0, z, w, 0.008, w * 0.6, SHARD, ry);
+  }
+
+  p.box(21.88, 0, 9.88, 0.5, 0.025, 0.09, 0x4e3a28, -0.9);
+  p.bar(26.1, 0.028, 9.85, 0.34, 0.055, 0x6a5a48, 1.1);
+
+  return boxes;
+}
 
 /** Which wall a piece of damage is on: where its face looks. */
 type Face = "W" | "E" | "N" | "S";
@@ -2711,9 +3082,8 @@ export function furnishRuinsChamber(map: MapBuilder, F: number): void {
     gaugeFront(p, 23.09, headerY - 0.28, headerZ - 0.07);
     gaugeFront(p, 23.22, headerY - 0.28, headerZ - 0.07);
 
-    // The west bay's middle deck: a sealed canister on the tube's east side
-    // (its west end holds the WayneTech boards: see WayneTechStock); a
-    // second narrow glass vessel, a dried green line in it, stands by the
+    // The west bay's middle deck: a sealed canister on the tube's east side;
+    // a second narrow glass vessel, a dried green line in it, stands by the
     // glass column on the east bay's top deck.
     sealedCanister(p, 23.22, levels[1], zMid + 0.02, 0.15, 0.32);
     p.post(23.6, levels[2], zMid + 0.06, 0.3, 0.06, GLASS);
@@ -2721,8 +3091,8 @@ export function furnishRuinsChamber(map: MapBuilder, F: number): void {
     p.post(23.6, levels[2] + 0.3, zMid + 0.06, 0.02, 0.045, STEEL_DARK);
 
     // The east bay's bottom deck: two cylinders of different sizes and a
-    // small canister, each with its label (the middle deck's west half above
-    // them stays clear: the component's place on the rack).
+    // small canister, each with its label. (The middle deck above them is
+    // bare.)
     p.post(23.74, levels[0], zMid, 0.56, 0.2, CYLINDER_GREY);
     p.post(23.74, levels[0] + 0.56, zMid, 0.05, 0.08, STEEL_BARE);
     p.post(23.74, levels[0] + 0.44, zMid, 0.04, 0.205, HAZARD);
@@ -2732,9 +3102,6 @@ export function furnishRuinsChamber(map: MapBuilder, F: number): void {
     p.box(24.14, levels[0] + 0.12, zMid + 0.02 - 0.152, 0.16, 0.1, 0.004, LABEL);
     p.box(24.12, levels[0] + 0.02, zMid + 0.02 - 0.152, 0.1, 0.08, 0.004, RUST);
     sealedCanister(p, 24.5, levels[0], zMid - 0.04, 0.14, 0.26);
-
-    // (The east bay's middle deck: its west half is the component's place,
-    // its east end holds the WayneTech power unit: see WayneTechStock.)
 
     // Damaged tubing off the tank's end valve, down over the deck's edge
     // to the floor, its end lying loose.
@@ -3027,6 +3394,28 @@ export function furnishRuinsChamber(map: MapBuilder, F: number): void {
     p.box(21.1, 0.02, 8.7, 0.7, 0.025, 0.12, 0x4e3a28, 1.45, 0, 0.05);
     p.box(21.16, 0, 8.15, 0.22, 0.07, 0.105, 0x6a4033, 0.4);
     p.box(21.2, 0.07, 8.15, 0.22, 0.07, 0.105, 0x58352c, 0.15);
+
+    machineBoxes.push(...dressStoreBay(p, ceiling));
+
+    // Dust and grit gathered where nobody walked.
+    for (const [id, x, z, width, depth, rotation] of [
+      ["trolley", 25.45, 11.05, 1.6, 0.6, 0.1],
+      ["bench", 26.45, 9.25, 0.8, 1.5, -0.2],
+      ["board", 21.5, 7.75, 0.9, 1.3, 0.3],
+    ] as const) {
+      map.addDecal({
+        id: `decal-room-chamber-bay-dust-${id}`,
+        kind: "stain",
+        x,
+        z,
+        y: 0,
+        width,
+        depth,
+        rotation,
+        color: 0x2a241a,
+        alpha: 0.4,
+      });
+    }
 
     for (const e of p.elements) machines.push(e);
 

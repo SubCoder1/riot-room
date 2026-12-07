@@ -246,6 +246,44 @@ export const FACILITY_SIGNS: readonly SignDefinition[] = [
     h: 0.8,
     yaw: 0.62,
   },
+  // The storage bay's other notices: chemical storage over the equipment
+  // cases, high voltage by the distribution board, restricted on the east wall.
+  {
+    id: "bay-cases-chemstore",
+    design: "chemstore",
+    x: 21.42,
+    y: 1.45,
+    z: 11.69,
+    nx: 0,
+    nz: -1,
+    w: 0.42,
+    h: 0.42,
+    tilt: 0.05,
+  },
+  {
+    id: "bay-board-electrical",
+    design: "electrical",
+    x: 20.91,
+    y: 1.7,
+    z: 8.45,
+    nx: 1,
+    nz: 0,
+    w: 0.4,
+    h: 0.4,
+    tilt: -0.05,
+  },
+  {
+    id: "bay-east-restricted",
+    design: "restricted",
+    x: 27.09,
+    y: 1.85,
+    z: 9.55,
+    nx: -1,
+    nz: 0,
+    w: 0.8,
+    h: 0.4,
+    tilt: 0.04,
+  },
 ];
 
 export const FACILITY_BEACONS: readonly BeaconDefinition[] = [
