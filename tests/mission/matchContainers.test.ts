@@ -74,6 +74,18 @@ describe("A match's containers", () => {
     }
   });
 
+  it("gives the Ruins chamber four boxes: one with the compound, three empty", () => {
+    for (const seed of SEEDS) {
+      const state = new ContainerState(planMatch(seed));
+      const results = state.containers
+        .filter((c) => c.site === "ruins")
+        .map((c) => state.search(c.id, "p1").kind)
+        .sort();
+
+      expect(results).toEqual(["empty", "empty", "empty", "found"]);
+    }
+  });
+
   it("is the same for the same seed (every player builds the same match)", () => {
     expect(planMatch(424242)).toEqual(planMatch(424242));
   });

@@ -18,7 +18,7 @@ import { AccessMarks } from "./materials/AccessPaint";
 
 /**
  * The sites whose containers carry the yellow access markings: every one (the
- * Ruins chamber, its storage bay and the roof). Bright access yellow is the
+ * Ruins chamber, the Storage room and the roof). Bright access yellow is the
  * map's one sign of something that can be used (see AccessPaint), and nothing
  * merely decorative is painted that way.
  */

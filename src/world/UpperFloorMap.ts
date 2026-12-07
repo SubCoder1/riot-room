@@ -714,7 +714,6 @@ function createUpperFloor(): ArenaLayout {
     furnishVenomFacility(map);
     furnishVenomLab(map);
     furnishVenomWorkArea(map);
-    furnishWayneTechStock(map);
   });
   map.sinkFloor(
     CHAMBER_HOLLOWS.map(({ minX, maxX, minZ, maxZ }) => ({
@@ -734,7 +733,7 @@ function createUpperFloor(): ArenaLayout {
       .build()
       .piles.find((p) => p.id === "fittings-ruins-chamber-debris");
     const places = [
-      ...[...CONTAINER_SLOTS.ruins, ...CONTAINER_SLOTS.storage].map(slotBox),
+      ...CONTAINER_SLOTS.ruins.map(slotBox),
       ...WORK_AREA_BOXES.map((b) => ({ ...b, top: b.top + CHAMBER_FLOOR })),
       // The lab's whole tube.
       { ...LAB_TANK_BOX, top: LAB_TANK_BOX.top + CHAMBER_FLOOR },
@@ -1043,6 +1042,7 @@ function createUpperFloor(): ArenaLayout {
   furnishWorkshop(map, F);
   furnishStorageRoom(map, F);
   furnishHall(map, F);
+  furnishWayneTechStock(map, F);
   furnishPowerGrid(map, F);
   map.translateZ(DECK_SHIFT, () => furnishDeckService(map, F));
   furnishSpawnAreas(map);

@@ -8,6 +8,7 @@ import {
 import {
   allSolids,
   ROOF_HIGH,
+  UPPER_FLOOR_Y,
   type BoxSolid,
 } from "../../src/world/ArenaLayout";
 import {
@@ -87,11 +88,13 @@ function worldWith(slots: readonly ContainerSlot[]): ArenaCollision {
 
 /** The floor of each site (where its players stand) and the region to walk. */
 const SITES = {
-  // (Both in the Ruins chamber, whose floor is sunk below the ground's.)
+  // The Storage room, on the upper floor: its storage end and the nearest end
+  // of the hall's shelving.
   storage: {
-    floor: CHAMBER_FLOOR,
-    region: { minX: 20.9, maxX: 27.1, minZ: 6.0, maxZ: 11.7 },
+    floor: UPPER_FLOOR_Y,
+    region: { minX: -9, maxX: -0.8, minZ: 15.3, maxZ: 23.7 },
   },
+  // The Ruins chamber, whose floor is sunk below the ground's.
   ruins: {
     floor: CHAMBER_FLOOR,
     region: { minX: 18.3, maxX: 37.4, minZ: -7.2, maxZ: 5.7 },
@@ -200,20 +203,21 @@ function crosses(
 }
 
 /**
- * The walking start of each site: the chamber's floor at the foot of the
- * steps down from its doorway, the south ladder's top.
+ * The walking start of each site: just inside the Storage room's north door,
+ * the chamber's floor at the foot of the steps down from its doorway, the
+ * south ladder's top.
  */
 const START: Record<keyof typeof SITES, [number, number]> = {
-  storage: [23.7, -8.6],
+  storage: [-7.2, 15.9],
   ruins: [23.7, -8.6],
   rooftop: [8.5, 16.0],
 };
-/** The region flood-filled for each site (the chamber whole, the roof whole). */
+/** The region flood-filled for each site (each room whole, the roof whole). */
 const FILL: Record<
   keyof typeof SITES,
   { minX: number; maxX: number; minZ: number; maxZ: number }
 > = {
-  storage: { minX: 18.2, maxX: 37.6, minZ: -11.8, maxZ: 11.8 },
+  storage: { minX: -9, maxX: 17.9, minZ: 15.35, maxZ: 23.65 },
   ruins: { minX: 18.2, maxX: 37.6, minZ: -11.8, maxZ: 11.8 },
   rooftop: { minX: -9.6, maxX: 32, minZ: 11.6, maxZ: 23.9 },
 };
@@ -227,12 +231,10 @@ describe("The mission containers' places", () => {
       expect(CONTAINER_SLOTS[site].every((s) => s.site === site)).toBe(true);
     }
 
-    // Three or four boxes in the whole of the Ruins (its storage bay and the
-    // chamber together), the roof one shipping crate.
-    const ruins = CONTAINERS_PER_MATCH.storage + CONTAINERS_PER_MATCH.ruins;
-
-    expect(ruins).toBeGreaterThanOrEqual(3);
-    expect(ruins).toBeLessThanOrEqual(4);
+    // Two boxes in the Storage room, four in the Ruins chamber, the roof one
+    // shipping crate.
+    expect(CONTAINERS_PER_MATCH.storage).toBe(2);
+    expect(CONTAINERS_PER_MATCH.ruins).toBe(4);
     expect(CONTAINERS_PER_MATCH.rooftop).toBe(1);
     expect(
       CONTAINER_SLOTS.rooftop.every((s) => s.kind === "shipping-crate"),
@@ -240,6 +242,29 @@ describe("The mission containers' places", () => {
     expect(new Set(ALL_CONTAINER_SLOTS.map((s) => s.id)).size).toBe(
       ALL_CONTAINER_SLOTS.length,
     );
+  });
+
+  it("keeps the WayneTech equipment in the Storage room, none in the Ruins", () => {
+    const stock = pieces.filter((p) => /waynetech/.test(p.id));
+
+    expect(stock.length).toBeGreaterThan(20);
+
+    for (const p of stock) {
+      expect(p.id).toBe("fittings-storage-waynetech");
+      expect(p.minY).toBeGreaterThan(UPPER_FLOOR_Y - 0.01);
+      expect(p.minX).toBeGreaterThan(-9);
+      expect(p.maxX).toBeLessThan(-1.9);
+      expect(p.minZ).toBeGreaterThan(15.3);
+      expect(p.maxZ).toBeLessThan(23.7);
+    }
+
+    for (const slot of CONTAINER_SLOTS.storage) {
+      expect(slot.y).toBeGreaterThanOrEqual(UPPER_FLOOR_Y);
+    }
+
+    for (const slot of CONTAINER_SLOTS.ruins) {
+      expect(slot.kind.startsWith("tech-"), slot.id).toBe(false);
+    }
   });
 
   it("never puts two containers in the same space", () => {

@@ -17,6 +17,10 @@ import { GREY, GUN, Network, type Vec3 } from "./WorkshopPipes";
  * - exposed pipes along the north, east and south walls above the doors, with
  *   mitred elbows, brackets, bands and a valve and gauge.
  *
+ * The stolen WayneTech equipment is kept here too (WayneTechStock, and the
+ * mission containers' places in ContainerSlots), on shelf decks and crate lids
+ * the loads leave bare and against walls and shelving ends.
+ *
  * Room: x -9 to -1.8, z 15.3 to 23.7 (floor 4). Its doors: the Store's door
  * on the west wall (z 20 to 22), a north door (x -8.2 to -6.2) and two on the
  * east wall (z 16.2 to 18.2 and z 20 to 22). Every doorway has a clear 1.4 m

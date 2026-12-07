@@ -71,6 +71,8 @@ interface LabelSpec {
   onLid: boolean;
   /** Lies flat (on a lid's top) instead of standing on the front. */
   flat: boolean;
+  /** A WayneTech identification plate (its logo and name), not a plain label. */
+  wayneTech?: boolean;
 }
 
 /** Collects coloured boxes and cylinders, then merges them into one geometry. */
@@ -186,6 +188,52 @@ class Kit {
     this.box(-w / 2 - e / 2, bottom, 0, e, h, d, color);
   }
 
+  /**
+   * A panel by its bottom centre with dust settled on its top in soft patches
+   * (its own vertex colours: no texture and no extra material).
+   */
+  public dusty(
+    x: number,
+    bottom: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+    color: number,
+  ): void {
+    this.add(
+      new THREE.BoxGeometry(w, h, d, 10, 1, 7),
+      color,
+      x,
+      bottom + h / 2,
+      z,
+      0,
+      0,
+      0,
+    );
+
+    const g = this.parts[this.parts.length - 1];
+    const position = g.getAttribute("position");
+    const normal = g.getAttribute("normal");
+    const colors = g.getAttribute("color");
+    const dust = new THREE.Color(DUST);
+    const c = new THREE.Color();
+
+    for (let i = 0; i < position.count; i++) {
+      if (normal.getY(i) < 0.9) continue;
+
+      const u = position.getX(i);
+      const v = position.getZ(i);
+      // Two slow waves across each other: patches, the same every time.
+      const patch =
+        0.5 + 0.5 * Math.sin(u * 23 + v * 11) * Math.cos(u * 9 - v * 31 + 1.3);
+
+      c.setRGB(colors.getX(i), colors.getY(i), colors.getZ(i));
+      c.lerp(dust, 0.1 + 0.75 * patch * patch);
+      colors.setXYZ(i, c.r, c.g, c.b);
+    }
+  }
+
   public build(): THREE.BufferGeometry {
     const merged = mergeGeometries(this.parts, false);
 
@@ -196,13 +244,20 @@ class Kit {
 }
 
 // ------------------------------------------------------------------ colours
-const GUNMETAL = 0x262b31;
-const GUNMETAL_LIGHT = 0x3a4048;
+/** The WayneTech casings: dark graphite, black corners, dull brass detailing. */
+const GRAPHITE = 0x212427;
+const GRAPHITE_LIGHT = 0x34383d;
+const CASE_BLACK = 0x0e0f11;
+const LATCH = 0x4b4f54;
+/** Muted gold, well short of the bright access yellow, and with no glow. */
+const WT_GOLD = 0x7d682f;
+const WT_GOLD_WORN = 0x554a2d;
+/** Dust and grime that have settled on things left standing. */
+const DUST = 0x5a5347;
 const RUBBER = 0x121315;
 const STEEL_BARE = 0x80868c;
 /** Grey cut foam lining: what lies in it shows against it. */
 const FOAM = 0x3c4044;
-const WT_STRIPE = 0x2e3f55;
 const CHEM_STEEL = 0x3b403d;
 const CHEM_GREEN = 0x2b5a32;
 const LOCKER = 0x2e3933;
@@ -307,17 +362,23 @@ function accessMarks(
   return { body: body.build(), lid: lid.build() };
 }
 
-/** A WayneTech hard case: gunmetal shell, rubber corners, two latches, a label. */
+/**
+ * A WayneTech hard case: a dark graphite shell with black corner bumpers, a
+ * dull gold seam under the lid, dark latches with gold tabs, and the company's
+ * plate on the dusty lid.
+ */
 function techCase(): KindGeometry {
   const { w, h, d } = CONTAINER_SIZE["tech-case"];
   const split = 0.125;
   const body = new Kit();
   const lid = new Kit();
 
-  body.tray(w, split, d, 0.016, GUNMETAL);
+  body.tray(w, split, d, 0.016, GRAPHITE);
   body.box(0, 0.016, 0, w - 0.04, 0.04, d - 0.04, FOAM);
-  // A rib round the shell, rubber corners, the handle and two latches.
-  body.band(w, d, 0.05, 0.018, GUNMETAL_LIGHT);
+  // A rib round the shell, the gold seam, grime round the foot.
+  body.band(w, d, 0.042, 0.016, GRAPHITE_LIGHT);
+  body.band(w, d, split - 0.016, 0.007, WT_GOLD, 0.004);
+  body.band(w, d, 0, 0.012, DUST, 0.003);
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
       body.box(
@@ -327,29 +388,42 @@ function techCase(): KindGeometry {
         0.04,
         split,
         0.04,
-        RUBBER,
+        CASE_BLACK,
       );
     }
+    // Latches, each with a small gold tab.
+    body.box(sx * 0.13, split - 0.045, d / 2 + 0.006, 0.04, 0.05, 0.012, LATCH);
     body.box(
       sx * 0.13,
-      split - 0.045,
-      d / 2 + 0.006,
-      0.04,
-      0.05,
-      0.012,
-      STEEL_BARE,
+      split - 0.04,
+      d / 2 + 0.013,
+      0.022,
+      0.01,
+      0.004,
+      WT_GOLD,
     );
   }
   body.box(0, 0.075, d / 2 + 0.014, 0.12, 0.022, 0.022, RUBBER);
+  // A scrape through the finish.
+  body.box(-0.17, 0.03, d / 2 + 0.003, 0.06, 0.005, 0.003, SCRATCH, 0, 0.22);
 
   // The lid, built from the hinge (its back edge at z = 0 here).
   const lh = h - split;
 
-  lid.box(0, 0, d / 2, w, lh, d, GUNMETAL);
-  lid.box(0, lh, d / 2 - 0.08, w - 0.08, 0.008, 0.03, GUNMETAL_LIGHT);
-  lid.box(0, lh, d / 2 + 0.08, w - 0.08, 0.008, 0.03, GUNMETAL_LIGHT);
+  lid.box(0, 0, d / 2, w, lh, d, GRAPHITE);
+  lid.dusty(0, lh, d / 2, w - 0.09, 0.006, d - 0.07, GRAPHITE);
   for (const sx of [-1, 1]) {
-    lid.box((sx * (w - 0.03)) / 2, 0, d / 2, 0.04, lh + 0.004, d, RUBBER);
+    lid.box((sx * (w - 0.03)) / 2, 0, d / 2, 0.04, lh + 0.004, d, CASE_BLACK);
+    // A gold pinstripe inside each bumper.
+    lid.box(
+      sx * (w / 2 - 0.058),
+      lh + 0.006,
+      d / 2,
+      0.008,
+      0.002,
+      d - 0.09,
+      WT_GOLD_WORN,
+    );
   }
 
   return {
@@ -367,76 +441,135 @@ function techCase(): KindGeometry {
     labels: [
       {
         text: ["WAYNETECH", "ASSET 7741-A"],
-        colors: ["#9aa0a6", "#1b1f24"],
-        w: 0.17,
-        h: 0.05,
-        x: 0.07,
-        y: lh + 0.009,
+        colors: ["#17191c", "#9a8446"],
+        w: 0.24,
+        h: 0.075,
+        x: 0,
+        y: lh + 0.0085,
         z: d / 2,
         onLid: true,
         flat: true,
+        wayneTech: true,
       },
     ],
   };
 }
 
-/** A WayneTech electronics storage container: ribbed steel box, stacking corners. */
+/**
+ * A WayneTech electronics storage container: a ribbed graphite casing with
+ * heavy black corners ringed in dull gold, a chipped gold seam, a dead status
+ * panel and a vent, the company's plate on its front and on its dusty lid.
+ */
 function techCrate(): KindGeometry {
   const { w, h, d } = CONTAINER_SIZE["tech-crate"];
   const split = 0.38;
   const body = new Kit();
   const lid = new Kit();
+  const front = d / 2;
 
-  body.tray(w, split, d, 0.02, GUNMETAL);
+  body.tray(w, split, d, 0.02, GRAPHITE);
   // A foam cradle for what it carries.
   body.box(0, 0.02, 0, w - 0.08, 0.16, d - 0.08, FOAM);
-  for (const y of [0.1, 0.24]) {
-    body.box(0, y, d / 2 + 0.005, w - 0.1, 0.03, 0.012, GUNMETAL_LIGHT);
-    body.box(0, y, -d / 2 - 0.005, w - 0.1, 0.03, 0.012, GUNMETAL_LIGHT);
-  }
-  for (const sx of [-1, 1]) {
-    for (const sz of [-1, 1]) {
-      body.box(
-        (sx * (w - 0.04)) / 2,
-        0,
-        (sz * (d - 0.04)) / 2,
-        0.05,
-        split,
-        0.05,
-        BLACK,
-      );
-    }
-    // Side handles and front latches.
-    body.box((sx * w) / 2 + sx * 0.008, 0.26, 0, 0.016, 0.03, 0.16, BLACK);
+  // A reinforcing rib low on the long faces, grime round the foot.
+  for (const side of [-1, 1]) {
     body.box(
-      sx * 0.24,
-      split - 0.07,
-      d / 2 + 0.008,
-      0.06,
+      0,
       0.07,
-      0.014,
-      STEEL_BARE,
+      side * (front + 0.005),
+      w - 0.1,
+      0.032,
+      0.012,
+      GRAPHITE_LIGHT,
     );
   }
-  // The asset stripe along the front.
-  body.box(0, 0.165, d / 2 + 0.008, w - 0.14, 0.045, 0.006, WT_STRIPE);
-  // A scuff and a dent's bright edge.
-  body.box(-0.22, 0.05, d / 2 + 0.006, 0.12, 0.012, 0.004, SCRATCH, 0, 0.2);
+  body.band(w, d, 0, 0.028, DUST, 0.003);
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const x = (sx * (w - 0.06)) / 2;
+      const z = (sz * (d - 0.06)) / 2;
+
+      body.box(x, 0, z, 0.06, split, 0.06, CASE_BLACK);
+      body.box(x, split - 0.075, z, 0.064, 0.012, 0.064, WT_GOLD);
+    }
+    // Side handles, and the front latches with their gold tabs.
+    body.box((sx * w) / 2 + sx * 0.008, 0.26, 0, 0.016, 0.03, 0.16, CASE_BLACK);
+    body.box(
+      sx * 0.27,
+      split - 0.075,
+      front + 0.008,
+      0.05,
+      0.072,
+      0.014,
+      LATCH,
+    );
+    body.box(
+      sx * 0.27,
+      split - 0.062,
+      front + 0.017,
+      0.028,
+      0.012,
+      0.004,
+      WT_GOLD,
+    );
+  }
+  // The gold seam under the lid, chipped away in places.
+  for (const [x, length] of [
+    [-0.185, 0.1],
+    [-0.04, 0.15],
+    [0.13, 0.15],
+  ]) {
+    body.box(x, split - 0.026, front + 0.002, length, 0.008, 0.004, WT_GOLD);
+  }
+  for (const side of [-1, 1]) {
+    body.box(
+      side * (w / 2 + 0.002),
+      split - 0.026,
+      0,
+      0.004,
+      0.008,
+      d - 0.12,
+      WT_GOLD_WORN,
+    );
+  }
+  body.box(
+    0,
+    split - 0.026,
+    -front - 0.002,
+    w - 0.12,
+    0.008,
+    0.004,
+    WT_GOLD_WORN,
+  );
+  // The plate's backing, and beside it a status panel long since dark.
+  body.box(-0.08, 0.13, front + 0.005, 0.36, 0.122, 0.01, CASE_BLACK);
+  body.box(0.22, 0.15, front + 0.005, 0.1, 0.075, 0.01, CASE_BLACK);
+  body.box(0.195, 0.19, front + 0.011, 0.016, 0.012, 0.003, 0x3a3f3c);
+  body.box(0.235, 0.165, front + 0.011, 0.05, 0.006, 0.003, GRAPHITE_LIGHT);
+  // A vent on one end.
+  for (let k = 0; k < 4; k++) {
+    body.box(-w / 2 - 0.002, 0.1 + k * 0.028, 0, 0.004, 0.01, 0.2, CASE_BLACK);
+  }
+  // Wear: scrapes through the finish, bare metal at a foot.
+  body.box(-0.25, 0.045, front + 0.004, 0.11, 0.008, 0.003, SCRATCH, 0, 0.18);
+  body.box(0.17, 0.115, front + 0.004, 0.08, 0.005, 0.003, SCRATCH, 0, -0.3);
+  body.box(w / 2 - 0.03, 0.004, front + 0.002, 0.05, 0.02, 0.003, LATCH);
 
   const lh = h - split;
 
-  lid.box(0, 0, d / 2, w, lh, d, GUNMETAL);
-  lid.box(0, lh, d / 2, w - 0.12, 0.01, d - 0.12, GUNMETAL_LIGHT);
+  lid.box(0, 0, d / 2, w, lh, d, GRAPHITE);
+  // The raised top, dust lying on it, a gold pinstripe near each end.
+  lid.dusty(0, lh, d / 2, w - 0.13, 0.01, d - 0.13, GRAPHITE_LIGHT);
   for (const sx of [-1, 1]) {
+    lid.box(sx * 0.215, lh + 0.01, d / 2, 0.012, 0.002, d - 0.17, WT_GOLD);
     for (const sz of [-1, 1]) {
       lid.box(
-        (sx * (w - 0.04)) / 2,
+        (sx * (w - 0.06)) / 2,
         0,
-        d / 2 + (sz * (d - 0.04)) / 2,
-        0.05,
+        d / 2 + (sz * (d - 0.06)) / 2,
+        0.06,
         lh + 0.012,
-        0.05,
-        BLACK,
+        0.06,
+        CASE_BLACK,
       );
     }
   }
@@ -456,14 +589,27 @@ function techCrate(): KindGeometry {
     labels: [
       {
         text: ["WAYNETECH", "ELECTRONICS · ESD"],
-        colors: ["#8d939a", "#181c21"],
-        w: 0.24,
-        h: 0.07,
-        x: -0.12,
-        y: 0.29,
-        z: d / 2 + 0.013,
+        colors: ["#17191c", "#9a8446"],
+        w: 0.33,
+        h: 0.103,
+        x: -0.08,
+        y: 0.191,
+        z: front + 0.0115,
         onLid: false,
         flat: false,
+        wayneTech: true,
+      },
+      {
+        text: ["WAYNETECH", "APPLIED SCIENCES"],
+        colors: ["#17191c", "#9a8446"],
+        w: 0.34,
+        h: 0.106,
+        x: 0,
+        y: lh + 0.0125,
+        z: d / 2,
+        onLid: true,
+        flat: true,
+        wayneTech: true,
       },
     ],
   };
@@ -842,7 +988,7 @@ export class ContainerMeshFactory {
     let material = this.labels.get(key);
 
     if (material === undefined) {
-      material = makeLabelMaterial(spec.text, spec.colors);
+      material = makeLabelMaterial(spec.text, spec.colors, spec.wayneTech);
       this.labels.set(key, material);
     }
 
@@ -879,10 +1025,15 @@ export class ContainerMeshFactory {
   }
 }
 
-/** Two lines of stencilled text on a worn plate (256 x 80 canvas). */
+/**
+ * Two lines of stencilled text on a worn plate (256 x 80 canvas). With
+ * `wayneTech`, the company's identification plate instead: its mark (a W in a
+ * hexagon) beside the name, in dull gold, under a film of dust.
+ */
 export function makeLabelMaterial(
   lines: readonly string[],
   [background, ink]: readonly [string, string],
+  wayneTech = false,
 ): THREE.Material | null {
   if (typeof document === "undefined") {
     return null;
@@ -901,25 +1052,30 @@ export function makeLabelMaterial(
 
   g.fillStyle = background;
   g.fillRect(0, 0, 256, 80);
-  // Wear: a few darker smudges and a lighter scrape.
-  g.globalAlpha = 0.18;
-  g.fillStyle = "#000";
-  for (let k = 0; k < 6; k++) {
-    g.fillRect((k * 53) % 240, (k * 29) % 70, 40 - k * 3, 6 + (k % 3) * 4);
-  }
-  g.globalAlpha = 1;
-  g.strokeStyle = ink;
-  g.lineWidth = 4;
-  g.strokeRect(4, 4, 248, 72);
-  g.fillStyle = ink;
-  g.textAlign = "center";
-  g.textBaseline = "middle";
-  g.font = "bold 30px 'Bebas Neue', 'Arial Narrow', sans-serif";
-  g.fillText(lines[0] ?? "", 128, lines.length > 1 ? 30 : 40, 236);
 
-  if (lines[1]) {
-    g.font = "16px 'Arial Narrow', sans-serif";
-    g.fillText(lines[1], 128, 58, 236);
+  if (wayneTech) {
+    drawWayneTechPlate(g, lines, ink);
+  } else {
+    // Wear: a few darker smudges and a lighter scrape.
+    g.globalAlpha = 0.18;
+    g.fillStyle = "#000";
+    for (let k = 0; k < 6; k++) {
+      g.fillRect((k * 53) % 240, (k * 29) % 70, 40 - k * 3, 6 + (k % 3) * 4);
+    }
+    g.globalAlpha = 1;
+    g.strokeStyle = ink;
+    g.lineWidth = 4;
+    g.strokeRect(4, 4, 248, 72);
+    g.fillStyle = ink;
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.font = "bold 30px 'Bebas Neue', 'Arial Narrow', sans-serif";
+    g.fillText(lines[0] ?? "", 128, lines.length > 1 ? 30 : 40, 236);
+
+    if (lines[1]) {
+      g.font = "16px 'Arial Narrow', sans-serif";
+      g.fillText(lines[1], 128, 58, 236);
+    }
   }
 
   const texture = new THREE.CanvasTexture(canvas);
@@ -935,4 +1091,76 @@ export function makeLabelMaterial(
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   });
+}
+
+/** The WayneTech plate's drawing, on its dark ground. */
+function drawWayneTechPlate(
+  g: CanvasRenderingContext2D,
+  [name, detail]: readonly string[],
+  gold: string,
+): void {
+  g.strokeStyle = gold;
+  g.lineWidth = 3;
+  g.strokeRect(4, 4, 248, 72);
+
+  // The mark: a hexagon standing on a flat side, a W inside it.
+  g.lineWidth = 4;
+  g.beginPath();
+  for (let k = 0; k < 6; k++) {
+    const a = (k * Math.PI) / 3;
+    const x = 43 + 29 * Math.cos(a);
+    const y = 40 + 29 * Math.sin(a);
+
+    if (k === 0) g.moveTo(x, y);
+    else g.lineTo(x, y);
+  }
+  g.closePath();
+  g.stroke();
+  g.lineWidth = 5;
+  g.beginPath();
+  g.moveTo(26, 29);
+  g.lineTo(35, 53);
+  g.lineTo(43, 36);
+  g.lineTo(51, 53);
+  g.lineTo(60, 29);
+  g.stroke();
+
+  g.fillStyle = gold;
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.font = "bold 36px 'Bebas Neue', 'Arial Narrow', sans-serif";
+  g.fillText(name ?? "", 164, 32, 160);
+
+  if (detail) {
+    g.fillStyle = "#8c8f92";
+    g.font = "15px 'Arial Narrow', sans-serif";
+    g.fillText(detail, 164, 59, 160);
+  }
+
+  // Left standing: dust in soft patches over it, and two fine scratches.
+  g.fillStyle = "#7d7160";
+  for (let k = 0; k < 14; k++) {
+    g.globalAlpha = 0.07 + (k % 3) * 0.04;
+    g.beginPath();
+    g.ellipse(
+      (k * 71) % 250,
+      (k * 37 + 11) % 80,
+      14 + (k % 4) * 8,
+      5 + (k % 3) * 4,
+      k,
+      0,
+      Math.PI * 2,
+    );
+    g.fill();
+  }
+  g.globalAlpha = 0.35;
+  g.strokeStyle = "#b8b6ae";
+  g.lineWidth = 1;
+  g.beginPath();
+  g.moveTo(96, 66);
+  g.lineTo(150, 47);
+  g.moveTo(205, 12);
+  g.lineTo(238, 27);
+  g.stroke();
+  g.globalAlpha = 1;
 }

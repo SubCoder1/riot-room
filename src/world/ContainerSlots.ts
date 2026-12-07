@@ -1,6 +1,6 @@
 import type { ContainerSite } from "../mission/VenomComponents";
-import { ROOF_HIGH } from "./ArenaLayout";
-import { CHAMBER_FLOOR, FAR_STORE } from "./RuinsChamber";
+import { ROOF_HIGH, UPPER_FLOOR_Y } from "./ArenaLayout";
+import { CHAMBER_FLOOR } from "./RuinsChamber";
 import { VENOM_RACK } from "./VenomStore";
 
 /**
@@ -57,107 +57,112 @@ export interface ContainerSlot {
 }
 
 /**
- * How many of each site's places are used in a match: four boxes in the whole
- * of the Ruins (two in its storage bay, two in the chamber), each at a place
- * drawn at random from its site's, and the roof's one shipping crate.
+ * How many of each site's places are used in a match: two WayneTech boxes in
+ * the Storage room and four chemical boxes in the Ruins chamber, each at a
+ * place drawn at random from its site's, and the roof's one shipping crate.
+ * One box at each site holds the component; the rest are empty.
  */
 export const CONTAINERS_PER_MATCH: Readonly<Record<ContainerSite, number>> = {
   storage: 2,
-  ruins: 2,
+  ruins: 4,
   rooftop: 1,
 };
 
-const { back, levels, rack, crates, bench, pallets } = FAR_STORE;
-
 /**
- * The Ruins' storage bay (the Storage Room): the stolen WayneTech equipment.
- * Three cases on the surfaces (the rack, the big crate, the bench) and five
- * storage containers on the floor (on the pallets and against the west, back
- * and east walls and in the back corner). The middle of the bay stays open.
+ * The Storage room (on the upper floor, its storage end and the nearest end of
+ * the hall's shelving): the stolen WayneTech equipment. Three cases on the
+ * surfaces (two shelf decks and a crate's lid) and five storage containers on
+ * the floor, against the walls and the ends and sides of the shelving, each
+ * turned a little differently. The lanes between the doorways stay open.
+ * (Heights are above the room's floor.)
  */
 const STORAGE: ContainerSlot[] = [
   {
-    id: "storage-rack",
+    id: "storage-shelf-west",
     site: "storage",
     kind: "tech-case",
-    // The east bay's middle deck, its clear west half, toward the front.
-    x: (rack.a + rack.b) / 2 + 0.45,
-    y: levels[1],
-    z: back - rack.depth / 2 - 0.06,
-    yaw: Math.PI + 0.06,
+    // The west unit's third deck, its bare south end, facing the aisle.
+    x: -8.66,
+    y: 1.18,
+    z: 18.85,
+    yaw: Math.PI / 2 - 0.05,
     solid: false,
   },
   {
-    id: "storage-crate-large",
+    id: "storage-shelf-island",
     site: "storage",
     kind: "tech-case",
-    // On the lid between its two battens.
-    x: crates[0].x,
-    y: crates[0].h,
-    z: crates[0].z,
-    yaw: Math.PI / 2 - 0.2,
+    // The island's south unit, second deck, its bare east end.
+    x: -4.75,
+    y: 0.68,
+    z: 19.03,
+    yaw: 0.07,
     solid: false,
   },
   {
-    id: "storage-floor-corner",
-    site: "storage",
-    kind: "tech-crate",
-    // The back corner west of the rack, its front to the bay.
-    x: 21.47,
-    y: 0,
-    z: 11.25,
-    yaw: Math.PI / 2,
-    solid: true,
-  },
-  {
-    id: "storage-bench",
+    id: "storage-crate-lid",
     site: "storage",
     kind: "tech-case",
-    // The clear middle of the top, between the vise and the spanner.
-    x: (bench.x0 + bench.x1) / 2 - 0.05,
-    y: bench.top,
-    z: (bench.z0 + bench.z1) / 2 - 0.25,
-    yaw: -Math.PI / 2,
+    // On the low crate's lid between its two battens (south-east corner).
+    x: -3.85,
+    y: 0.7,
+    z: 23.2,
+    yaw: Math.PI + 0.12,
     solid: false,
   },
   {
-    id: "storage-pallets",
+    id: "storage-floor-north",
     site: "storage",
     kind: "tech-crate",
-    x: pallets.x - 0.02,
-    y: 0.25,
-    z: pallets.z,
-    yaw: Math.PI + 0.04,
+    // The north wall, between the north door and the column.
+    x: -5.75,
+    y: 0,
+    z: 15.62,
+    yaw: -0.05,
     solid: true,
   },
   {
-    id: "storage-floor-west",
+    id: "storage-floor-south",
     site: "storage",
     kind: "tech-crate",
-    x: 21.64,
+    // The south wall, between the drums and the big crate.
+    x: -6.82,
     y: 0,
-    z: 7.45,
-    yaw: Math.PI / 2,
+    z: 23.36,
+    yaw: Math.PI + 0.07,
     solid: true,
   },
   {
-    id: "storage-floor-back",
+    id: "storage-floor-island-end",
     site: "storage",
     kind: "tech-crate",
-    x: 25.5,
+    // Set against the island's east end, its front to the aisle.
+    x: -3.99,
     y: 0,
-    z: back - 0.34,
-    yaw: Math.PI,
+    z: 18.74,
+    yaw: Math.PI / 2 + 0.1,
     solid: true,
   },
   {
-    id: "storage-floor-east",
+    id: "storage-floor-island-side",
     site: "storage",
     kind: "tech-crate",
-    x: 26.68,
+    // Left against the island's south side.
+    x: -6.42,
     y: 0,
-    z: 9.35,
-    yaw: -Math.PI / 2,
+    z: 19.62,
+    yaw: 0.13,
+    solid: true,
+  },
+  {
+    id: "storage-floor-hall",
+    site: "storage",
+    kind: "tech-crate",
+    // Against the end of the hall's second shelving run.
+    x: -1.13,
+    y: 0,
+    z: 20.72,
+    yaw: -Math.PI / 2 - 0.08,
     solid: true,
   },
 ];
@@ -228,7 +233,7 @@ const RUINS: ContainerSlot[] = [
     id: "ruins-south-wall",
     site: "ruins",
     kind: "chem-case",
-    // Against the hall's south wall, east of the way into the storage bay.
+    // Against the hall's south wall, east of the way into the far end's bay.
     x: 29.6,
     y: 0,
     z: 5.45,
@@ -286,13 +291,14 @@ const ROOFTOP: ContainerSlot[] = [
 ];
 
 /**
- * The chamber's places are set out on its own floor (at 0, as it is
- * authored): in the world that floor is sunk to CHAMBER_FLOOR.
+ * Both are set out from their own room's floor (at 0): the Storage room's is
+ * the upper floor, and the chamber's, as it is authored, is sunk in the world
+ * to CHAMBER_FLOOR.
  */
-const sunk = (slots: ContainerSlot[]): ContainerSlot[] =>
-  slots.map((s) => ({ ...s, y: s.y + CHAMBER_FLOOR }));
-const STORAGE_PLACED = sunk(STORAGE);
-const RUINS_PLACED = sunk(RUINS);
+const onFloor = (slots: ContainerSlot[], floor: number): ContainerSlot[] =>
+  slots.map((s) => ({ ...s, y: s.y + floor }));
+const STORAGE_PLACED = onFloor(STORAGE, UPPER_FLOOR_Y);
+const RUINS_PLACED = onFloor(RUINS, CHAMBER_FLOOR);
 
 /** Every prepared place, by site. */
 export const CONTAINER_SLOTS: Readonly<

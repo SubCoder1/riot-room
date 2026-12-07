@@ -38,7 +38,7 @@ export const MISSION_TITLE = "RECOVER THE VENOM COMPONENTS";
 
 /** The ids of the mission's objectives, in order. */
 export const OBJECTIVE_ID = {
-  /** Take the WayneTech Stabilization Module (the Ruins' storage bay). */
+  /** Take the WayneTech Stabilization Module (the Storage room). */
   STABILIZER: "recover-stabilization-module",
   /** Take the sealed Venom Compound canister (the Ruins chamber). */
   COMPOUND: "recover-venom-compound",
