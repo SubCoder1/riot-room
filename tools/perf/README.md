@@ -39,6 +39,7 @@ runner and changes no game file; nothing it does is saved in the map.
 | `structure` | `noshadow` (castShadow off) and `off` (visible off), for the groups and each lamp; the shaders are rebuilt, so an unrecorded warm-up sweep runs before the recorded one                   |
 | `far`       | the lamps out of the game's map-redraw reach (`@far`) and the ones in it (`@near`) gone or shadowless                                                                                     |
 | `census`    | over many poses, how many shadow lamps could reach the view, and how many are within the map-redraw reach                                                                                 |
+| `probe`     | every shadow lamp's reach test forced to "out of reach", the code still in the shader (no recompile); needs a build copy with a `window.__lrProbe(v)` hook, otherwise it changes nothing  |
 
 Every change is bracketed by a baseline before and after it (`before`/`after` in the
 file). `--only-changes=word,word` runs the changes whose label has those words.

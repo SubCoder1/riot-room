@@ -191,6 +191,8 @@
     saved.clear();
     frozen = new Set();
     silenced = new Set();
+    // (Only a build copy with the probe switch has it; see plan("probe").)
+    window.__lrProbe?.(0);
     return rebuilt;
   }
 
@@ -203,6 +205,7 @@
     const off = pick(cfg.off);
     for (const l of noshadow) l.castShadow = false;
     for (const l of off) l.visible = false;
+    if (cfg.probe) window.__lrProbe?.(cfg.probe);
     if (frozen.size) {
       budget = g.updateShadowBudget;
       g.updateShadowBudget = function () {
@@ -453,6 +456,19 @@
         [`frozen ${n}`, { frozen: [n] }],
         [`silenced ${n}`, { silenced: [n] }],
       ]);
+    // Needs a build copy whose shader has the probe switch (a lamp loop body that every
+    // pixel skips as if out of reach, with no recompile): what is left is the
+    // code's own price, not what it does. `off far lamps` for the whole price.
+    if (mode === "probe") {
+      return [
+        ["probe: every shadow lamp skipped", { probe: 1 }],
+        ["off far lamps", { off: ["@far"] }],
+        [
+          "probe: every shadow lamp skipped, maps frozen",
+          { probe: 1, frozen: ["@all"] },
+        ],
+      ];
+    }
     // The ceiling of a constant-count lamp set: the lamps that are out of reach are gone / shadowless, and the same for the near ones.
     if (mode === "far") {
       return [
