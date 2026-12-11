@@ -674,6 +674,41 @@ canvas {
   display: none;
 }
 
+/* The low graphics switch, bottom right, while the mouse is free. */
+.graphics-toggle {
+  position: fixed;
+  right: 24px;
+  bottom: 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  padding: 8px 14px;
+  border: 1px solid rgba(228, 231, 235, 0.25);
+  border-radius: 4px;
+  background: rgba(8, 10, 14, 0.75);
+  color: rgba(228, 231, 235, 0.85);
+  font-family: var(--font-ui);
+  font-size: 16px;
+  letter-spacing: 0.14em;
+  cursor: pointer;
+  z-index: 11;
+}
+
+.graphics-toggle:hover {
+  border-color: rgba(228, 231, 235, 0.6);
+}
+
+.graphics-toggle small {
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  opacity: 0.65;
+}
+
+.graphics-toggle[hidden] {
+  display: none;
+}
+
 .perf-readout:not([hidden]) ~ .objectives {
   top: 40px;
 }

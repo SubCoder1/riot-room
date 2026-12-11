@@ -1,5 +1,7 @@
 import * as THREE from "three";
 
+import { lowGraphics } from "../../rendering/GraphicsQuality";
+
 /**
  * Slow variation laid over a surface in world space, so a texture that repeats
  * every few metres does not read as a pattern: broad patches a little lighter
@@ -65,6 +67,10 @@ export function useWorldSpaceUv(
   const key = `worldUv${macro ? (macro.baseDirt ? ":macro-dirt" : ":macro") : ""}${bricks ? ":bricks" : ""}`;
 
   material.onBeforeCompile = (shader) => {
+    // Low graphics leaves out the patches of noise and the cracks; the brick
+    // tints and the dirt at a wall's foot (which hides the seam there) stay.
+    const plain = lowGraphics();
+
     shader.uniforms.worldUvA = { value: new THREE.Vector3(scale, cos, sin) };
     shader.uniforms.worldUvShift = {
       value: new THREE.Vector2(shiftU, shiftV),
@@ -131,7 +137,10 @@ ${macro ? "varying vec3 vWorldMacro;\nvarying vec3 vWorldFlat;" : ""}`,
             p *= 17.0;
             return fract( p.x * p.y * p.z * ( p.x + p.y + p.z ) );
           }
-          float macroNoise( vec3 x ) {
+${
+  plain
+    ? ""
+    : `          float macroNoise( vec3 x ) {
             vec3 i = floor( x );
             vec3 f = fract( x );
             f = f * f * ( 3.0 - 2.0 * f );
@@ -188,12 +197,18 @@ ${macro ? "varying vec3 vWorldMacro;\nvarying vec3 vWorldFlat;" : ""}`,
           }
           vec4 wallDamage( vec2 q, float density ) {
             vec2 cell = floor( q / 1.7 );
+            // Where the pixel is in its cell (0 to 1): a site is at 0.15 to 0.85 of
+            // its own cell and nothing of it reaches further than 1.5 m (0.88 of
+            // a cell), so a cell on the far side of the pixel can be left out.
+            vec2 inCell = q / 1.7 - cell;
             float crack = 0.0;
             float chip = 0.0;
             float rim = 0.0;
             float stain = 0.0;
             for ( int y = -1; y <= 1; y++ ) {
+              if ( ( y < 0 && inCell.y > 0.74 ) || ( y > 0 && inCell.y < 0.26 ) ) continue;
               for ( int x = -1; x <= 1; x++ ) {
+                if ( ( x < 0 && inCell.x > 0.74 ) || ( x > 0 && inCell.x < 0.26 ) ) continue;
                 vec2 c = cell + vec2( float( x ), float( y ) );
                 vec2 h = cHash2( c );
                 if ( h.x > density ) continue;
@@ -202,6 +217,10 @@ ${macro ? "varying vec3 vWorldMacro;\nvarying vec3 vWorldFlat;" : ""}`,
                 // Jagged edges: the point is nudged by smooth noise.
                 vec2 jag = ( vec2( cNoise( d * 22.0 + c ), cNoise( d * 22.0 + c + 9.0 ) ) - 0.5 ) * 0.011;
                 float kind = g.y;
+                // The furthest anything of a site reaches: a chip with its stain and
+                // cracks 0.75 m, a fracture 0.82 m, a spalled patch 1.5 m.
+                float reach = kind < 0.62 ? 0.75 : ( kind < 0.9 ? 0.82 : 1.5 );
+                if ( dot( d, d ) > reach * reach ) continue;
                 if ( kind < 0.62 ) {
                   float R = 0.045 + 0.11 * cHash( c + 1.3 );
                   vec3 cp = chipAt( d, R, c.x * 3.1 + c.y );
@@ -319,7 +338,8 @@ ${macro ? "varying vec3 vWorldMacro;\nvarying vec3 vWorldFlat;" : ""}`,
             float fade = 1.0 - smoothstep( 4.4, 7.4, r );
             return vec3( crack, chip, rim ) * fade;
           }
-          `,
+`
+}          `,
         )
         .replace(
           "#include <map_fragment>",
@@ -339,13 +359,17 @@ ${macro ? "varying vec3 vWorldMacro;\nvarying vec3 vWorldFlat;" : ""}`,
             }`
                 : ""
             }
-            float blotch = macroNoise( mp * worldMacroA.x ) * 0.6 + macroNoise( mp * worldMacroA.z ) * 0.4;
+${
+  plain
+    ? ""
+    : `            float blotch = macroNoise( mp * worldMacroA.x ) * 0.6 + macroNoise( mp * worldMacroA.z ) * 0.4;
             diffuseColor.rgb *= 1.0 + ( blotch - 0.5 ) * 2.0 * worldMacroA.w;
             float drift = macroNoise( mp * worldMacroA.y + vec3( 17.0, 3.0, 9.0 ) );
             diffuseColor.rgb *= mix( vec3( 0.97, 0.985, 1.02 ), vec3( 1.025, 1.005, 0.975 ), drift );
-            ${
-              macro.baseDirt
-                ? `float storey = mod( mp.y + 0.02, 4.0 );
+`
+}            ${
+            macro.baseDirt
+              ? `float storey = mod( mp.y + 0.02, 4.0 );
             // The Ruins' walls above the pit continue the pit wall under them: no foot
             // band where the upper one starts (it showed as a dark line at 4 m).
             if ( mp.y > 3.5 && mp.x > 21.5 && mp.x < 32.5 && mp.z > -24.5 && mp.z < -9.5 ) storey = 100.0;
@@ -367,7 +391,10 @@ ${macro ? "varying vec3 vWorldMacro;\nvarying vec3 vWorldFlat;" : ""}`,
               float contact = 1.0 - smoothstep( 0.0, 0.06, storey );
               diffuseColor.rgb *= 1.0 - 0.28 * contact;
               diffuseColor.rgb *= 1.0 - 0.6 * ( 1.0 - smoothstep( 0.0, 0.045, storey ) );
-              // Damage, only where this part of the wall is hurt, and more
+${
+  plain
+    ? ""
+    : `              // Damage, only where this part of the wall is hurt, and more
               // of it near the entrance and the collapse (see wallDamage);
               // the rest of a wall is whole. Faded with distance: far off it
               // would only shimmer.
@@ -385,16 +412,17 @@ ${macro ? "varying vec3 vWorldMacro;\nvarying vec3 vWorldFlat;" : ""}`,
                   dmg.y = max( dmg.y, ef.y );
                   dmg.z = max( dmg.z, ef.z );
                 }
-                float speck = smoothstep( 0.78, 0.96, cNoise( wq * 30.0 ) );
+                float speck = dmg.y > 0.0 ? smoothstep( 0.78, 0.96, cNoise( wq * 30.0 ) ) : 0.0;
                 float darken = clamp( 0.5 * dmg.x + 0.2 * dmg.y + 0.06 * dmg.w, 0.0, 0.7 ) * nearCrack;
                 diffuseColor.rgb *= 1.0 - darken;
                 // Rough aggregate showing in what is missing, and a pale rim.
                 diffuseColor.rgb += dmg.y * speck * 0.09 * nearCrack;
                 diffuseColor.rgb += dmg.z * ( 1.0 - dmg.y ) * 0.035 * nearCrack;
               }
-            }`
-                : ""
-            }
+`
+}            }`
+              : ""
+          }
           }
           `,
         );

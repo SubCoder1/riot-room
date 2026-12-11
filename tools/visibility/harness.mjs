@@ -120,7 +120,12 @@ export async function withGame(logName, work, options = {}) {
       const shot = await send("Page.captureScreenshot", { format: "jpeg", quality: 84 });
       fs.writeFileSync(path.join(OUT, file), Buffer.from(shot.result.data, "base64"));
     };
-    const navigate = (url) => send("Page.navigate", { url: `http://localhost:${PORT}${url}` });
+    // GAME_QUERY=msaa=2 runs the same checks on a game started with that address option.
+    const extra = process.env.GAME_QUERY ?? "";
+    const navigate = (url) =>
+      send("Page.navigate", {
+        url: `http://localhost:${PORT}${url}${extra ? (url.includes("?") ? "&" : "?") + extra : ""}`,
+      });
     const load = async () => {
       if (mode === "blank") {
         await navigate("/tools/visibility/page/blank.html");

@@ -24,6 +24,22 @@ const ORDINARY_FLAMES = 68;
 /** The tongues come in clumps: this many, unevenly placed. */
 const CLUMPS = 7;
 const EMBERS = 10;
+/** A tongue's footing is looked up again once it has moved this far (metres, x and z together)... */
+const MOVED = 0.04;
+/** ...and after about this long (seconds) even if it has not. */
+const KEPT = 0.4;
+
+/** What was last found at one tongue: where it was asked, and the answer. */
+interface Footing {
+  x: number;
+  z: number;
+  /** Height of the surface there, above the fire's own. */
+  ground: number;
+  hidden: boolean;
+  /** When to ask again, and the world's count of changes when asked. */
+  due: number;
+  changes: number;
+}
 
 /** A stable pseudo-random number in [0, 1) from a seed, an index and a channel. */
 function hash(seed: number, index: number, channel: number): number {
@@ -142,6 +158,15 @@ export class FireZoneView {
   public lineClear:
     | ((x0: number, y: number, z0: number, x1: number, z1: number) => boolean)
     | null = null;
+
+  /**
+   * A number that moves on whenever something solid comes or goes (see
+   * ArenaCollision.changes): every footing is then looked up again at once.
+   */
+  public worldChanges: (() => number) | null = null;
+
+  /** Each fire's tongues' footings, kept between frames (see footing). */
+  private readonly footings = new WeakMap<FireZone, Footing[]>();
 
   constructor() {
     for (let i = 0; i < MOLOTOV_CONFIG.MOLOTOV_MAX_ZONES; i++) {
@@ -356,18 +381,9 @@ export class FireZoneView {
         fx = lobe.x + Math.cos(a) * d - zone.position.x;
         fz = lobe.z + Math.sin(a) * d - zone.position.z;
       }
-      const rawGround = this.surfaceY
-        ? this.surfaceY(
-            zone.position.x + fx,
-            zone.position.z + fz,
-            zone.position.y + 0.5,
-          ) - zone.position.y
-        : 0;
-      const ground = Math.min(Math.max(rawGround, -2), 0.6);
-      // Fire does not burn in mid-air: where the floor falls away (a broken
-      // floor's edge over a drop) or climbs far above the fire, no tongue.
-      const hidden =
-        rawGround < -0.7 || rawGround > 1.2 || this.isHidden(zone, fx, fz);
+      const footing = this.footing(zone, i, fx, fz, time);
+      const ground = Math.min(Math.max(footing.ground, -2), 0.6);
+      const hidden = footing.hidden;
 
       this.position.set(fx, ground, fz);
       this.euler.set(
@@ -437,6 +453,64 @@ export class FireZoneView {
     }
 
     entry.embers.instanceMatrix.needsUpdate = true;
+  }
+
+  /**
+   * The surface under tongue `i` at (fx, fz) from the fire's heart, and whether
+   * it is drawn. Asking the collision world is the costly part of a fire (a
+   * floor lookup and up to three line tests a tongue), so the answer is kept:
+   * asked again once the tongue has moved (the fire spreading), something solid
+   * has come or gone, or a while has passed (for a door sliding), the tongues
+   * taking turns so they are not all asked in one frame.
+   */
+  private footing(
+    zone: FireZone,
+    i: number,
+    fx: number,
+    fz: number,
+    time: number,
+  ): Footing {
+    let known = this.footings.get(zone);
+
+    if (!known) {
+      known = [];
+      this.footings.set(zone, known);
+    }
+
+    const found = (known[i] ??= {
+      x: Infinity,
+      z: Infinity,
+      ground: 0,
+      hidden: false,
+      due: 0,
+      changes: 0,
+    });
+    const x = zone.position.x + fx;
+    const z = zone.position.z + fz;
+    const changes = this.worldChanges?.() ?? 0;
+
+    if (
+      Math.abs(x - found.x) + Math.abs(z - found.z) <= MOVED &&
+      changes === found.changes &&
+      time < found.due
+    ) {
+      return found;
+    }
+
+    const ground = this.surfaceY
+      ? this.surfaceY(x, z, zone.position.y + 0.5) - zone.position.y
+      : 0;
+
+    found.x = x;
+    found.z = z;
+    found.ground = ground;
+    // Fire does not burn in mid-air: where the floor falls away (a broken
+    // floor's edge over a drop) or climbs far above the fire, no tongue.
+    found.hidden = ground < -0.7 || ground > 1.2 || this.isHidden(zone, fx, fz);
+    found.due = time + KEPT + (i % 12) * 0.01;
+    found.changes = changes;
+
+    return found;
   }
 
   /**

@@ -1,6 +1,8 @@
 import * as THREE from "three";
 
 import { installColorGrade } from "./ColorGrade";
+import { lowGraphics } from "./GraphicsQuality";
+import { msaaChoice, MultisampledOutput } from "./MsaaPath";
 
 export class Renderer {
   public readonly scene: THREE.Scene;
@@ -8,6 +10,8 @@ export class Renderer {
   public readonly renderer: THREE.WebGLRenderer;
 
   private readonly container: HTMLElement;
+  /** Only for the experimental `?msaa=` paths (MsaaPath.ts): else null. */
+  private readonly output: MultisampledOutput | null;
 
   constructor(container: HTMLElement) {
     this.container = container;
@@ -62,9 +66,16 @@ export class Renderer {
     // WEBGL RENDERER
     // ----------------------------------------
 
-    this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
-    });
+    // (Low graphics has no edge smoothing at all, so it never takes the
+    // experimental path. On it the canvas has no smoothing and no depth of its
+    // own: the target has both.)
+    const choice = lowGraphics() ? null : msaaChoice();
+
+    this.renderer = new THREE.WebGLRenderer(
+      choice === null
+        ? { antialias: !lowGraphics() }
+        : { antialias: false, depth: false, stencil: false },
+    );
 
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 
@@ -78,6 +89,11 @@ export class Renderer {
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
     this.renderer.autoClear = true;
+
+    this.output =
+      choice === null
+        ? null
+        : new MultisampledOutput(this.renderer, choice.samples, choice.direct);
 
     // ----------------------------------------
     // CANVAS
@@ -111,12 +127,21 @@ export class Renderer {
   public render(): void {
     this.camera.updateMatrixWorld(true);
 
+    if (!this.output) {
+      this.renderer.render(this.scene, this.camera);
+
+      return;
+    }
+
+    this.output.begin();
     this.renderer.render(this.scene, this.camera);
+    this.output.present();
   }
 
   public dispose(): void {
     window.removeEventListener("resize", this.handleResize);
 
+    this.output?.dispose();
     this.renderer.dispose();
   }
 
@@ -130,5 +155,6 @@ export class Renderer {
     this.camera.updateProjectionMatrix();
 
     this.renderer.setSize(width, height, false);
+    this.output?.resize();
   }
 }

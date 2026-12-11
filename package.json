@@ -13,6 +13,7 @@
     "format:check": "prettier . --check",
     "test": "vitest run",
     "test:watch": "vitest",
+    "perf:audit": "node tools/perf/audit.mjs",
     "visibility:shadow-test": "node tools/visibility/shadow-test.mjs",
     "visibility:bake": "node tools/visibility/bake.mjs",
     "visibility:validate": "node tools/visibility/validate.mjs",

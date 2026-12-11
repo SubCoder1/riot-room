@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 
 import type { PileElement } from "../../src/world/ArenaLayout";
+import { PILE_RANGES, type PileRanges } from "../../src/world/PileDetail";
 import { createPiles, meshVertices, TINY } from "../../src/world/PileMeshes";
 import { ARENA_LAYOUT } from "../../src/world/UpperFloorMap";
 
@@ -93,13 +94,20 @@ const TRIANGLES: Record<string, number> = {
   cable: 40,
 };
 
+/** Triangles as drawn near (a tile's coarse cut, for far away, is not counted). */
 function triangles(group: THREE.Object3D): number {
   let n = 0;
 
   for (const mesh of meshes(group)) {
     const g = mesh.geometry;
+    const ranges = mesh.userData[PILE_RANGES] as PileRanges | undefined;
 
-    n += (g.index ? g.index.count : g.getAttribute("position").count) / 3;
+    n +=
+      (ranges
+        ? ranges.near.count
+        : g.index
+          ? g.index.count
+          : g.getAttribute("position").count) / 3;
   }
 
   return n;

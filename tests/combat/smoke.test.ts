@@ -395,7 +395,11 @@ describe("Drawing the smoke and explosions leaks nothing", () => {
 
     camera.position.set(0, 1.6, -14);
     cloud.age = C.SMOKE_EXPAND_TIME + 1;
-    view.update(camera, 0);
+
+    // (A cloud's parts are placed a few a frame: give it its first frames.)
+    for (let frame = 0; frame < 10; frame++) {
+      view.update(camera, 0);
+    }
 
     // The puffs are one instanced mesh a cloud: its drawn count and the
     // strongest opacity among them (per-instance data).

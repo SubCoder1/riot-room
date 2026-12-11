@@ -419,11 +419,24 @@ export class ArenaCollision {
   }
 
   /**
+   * Counts the times something solid has come or gone (a hatch, a door, a
+   * barrel), so that whatever keeps an answer about the world knows to ask
+   * again. A door sliding (its `bottom` or `height` changed in place) is not
+   * counted: a kept answer must also run out by itself.
+   */
+  public get changes(): number {
+    return this.changeCount;
+  }
+
+  private changeCount = 0;
+
+  /**
    * Adds a solid that is not part of the layout: a door or shutter that moves.
    * The caller changes its `bottom` or `height` as it moves and switches it on
    * and off with `setSolidActive`. Only its footprint is fixed.
    */
   public addMovable(solid: BoxSolid): void {
+    this.changeCount++;
     this.solids.push(solid);
     // (A cell's list changes: its joined copy is made again when next asked.)
     this.withLoose.clear();
@@ -459,6 +472,11 @@ export class ArenaCollision {
 
   /** Switches a movable solid on or off (off: it is not there). */
   public setSolidActive(solid: BoxSolid, active: boolean): void {
+    // (Told every frame for the doors: only a change counts.)
+    if (active === this.opened.has(solid)) {
+      this.changeCount++;
+    }
+
     if (active) {
       this.opened.delete(solid);
     } else {
@@ -476,6 +494,13 @@ export class ArenaCollision {
 
     // The lid stands up exactly when the panel leaves the roof.
     const lid = this.solids.find((s) => s.id === `${id}-lid`);
+
+    if (
+      this.opened.has(solid) !== open ||
+      (lid && this.opened.has(lid) === open)
+    ) {
+      this.changeCount++;
+    }
 
     if (lid) {
       if (open) {

@@ -27,6 +27,7 @@ import {
 } from "./materials/SurfaceWear";
 import { castMaterial, masonryMaterial } from "./materials/MasonryMaterial";
 import { masonrySource, paintMasonry } from "./MasonryGeometry";
+import { PILE_RANGES, type PileRanges } from "./PileDetail";
 
 /**
  * Draws the piles of building material and the dirt on the floors: four merged
@@ -113,9 +114,13 @@ const decalMaterial = (): THREE.MeshStandardMaterial => {
  * they are sewn, the top is a soft dome and the underside is settled and
  * flatter, the corners are rounded off and a few fine wrinkles run across it.
  * Dense enough to keep these curves, still only a few hundred triangles.
+ * `far` is the cut drawn from a distance (see PileDetail.ts): the same curves in
+ * about a third of the triangles, without the fine wrinkles.
  */
-function pillowGeometry(): THREE.BufferGeometry {
-  const geometry = new THREE.BoxGeometry(1, 1, 1, 8, 3, 6);
+function pillowGeometry(far = false): THREE.BufferGeometry {
+  const geometry = far
+    ? new THREE.BoxGeometry(1, 1, 1, 4, 2, 3)
+    : new THREE.BoxGeometry(1, 1, 1, 8, 3, 6);
   const position = geometry.getAttribute("position");
 
   for (let i = 0; i < position.count; i++) {
@@ -150,8 +155,8 @@ function pillowGeometry(): THREE.BufferGeometry {
 }
 
 /** A 1 x 1 x 1 plank, cut into lengths so its colour can run like grain. */
-function plankGeometry(): THREE.BufferGeometry {
-  return new THREE.BoxGeometry(1, 1, 1, 8, 1, 1);
+function plankGeometry(far = false): THREE.BufferGeometry {
+  return new THREE.BoxGeometry(1, 1, 1, far ? 2 : 8, 1, 1);
 }
 
 /**
@@ -306,10 +311,14 @@ function rockGeometry(variant: number, detail = 3): THREE.BufferGeometry {
 /**
  * A slab broken from a floor or wall: a thick plate whose corners are cut off
  * on the slant (never a rectangle), its rim bitten away and its faces uneven.
- * Three variants (different cuts) are mixed through every heap.
+ * Three variants (different cuts) are mixed through every heap. `far` is the
+ * cut drawn from a distance (see PileDetail.ts): the same cuts on a plate of a fifth
+ * of the triangles.
  */
-function slabGeometry(variant: number): THREE.BufferGeometry {
-  const geometry = new THREE.BoxGeometry(1, 1, 1, 7, 2, 7);
+function slabGeometry(variant: number, far = false): THREE.BufferGeometry {
+  const geometry = far
+    ? new THREE.BoxGeometry(1, 1, 1, 3, 1, 3)
+    : new THREE.BoxGeometry(1, 1, 1, 7, 2, 7);
 
   // (Like the rocks it is merged with: no texture coordinates.)
   geometry.deleteAttribute("uv");
@@ -821,13 +830,44 @@ export function createPiles(layout: ArenaLayout): THREE.Group {
     pebble1: piece(rockGeometry(1, 1)),
     pebble2: piece(rockGeometry(2, 1)),
     splinter: piece(brickGeometry()),
+    // The coarse cuts a tile is also drawn from far away (see PileDetail.ts).
+    bagFar: piece(pillowGeometry(true)),
+    plankFar: piece(plankGeometry(true)),
+    slabFar0: piece(slabGeometry(0, true)),
+    slabFar1: piece(slabGeometry(1, true)),
+    slabFar2: piece(slabGeometry(2, true)),
+    slabFar3: piece(slabGeometry(3, true)),
+    slabFar4: piece(slabGeometry(4, true)),
+  };
+  /**
+   * The coarse cut of a source, for a tile drawn from far away: a rock as the
+   * pebble cut of itself, a sack, board and slab as their own coarse cuts; a
+   * brick, a splinter and the rest are as coarse as they get.
+   */
+  const farOf = (key: keyof typeof sources): keyof typeof sources => {
+    if (key === "bag" || key === "plank") {
+      return `${key}Far`;
+    }
+
+    if (key.startsWith("rock")) {
+      return `pebble${key.slice(4)}` as keyof typeof sources;
+    }
+
+    if (key.startsWith("slab")) {
+      return `slabFar${key.slice(4)}` as keyof typeof sources;
+    }
+
+    return key;
   };
   /**
    * Which source an element is drawn from (rocks come in three cuts). A tiny
    * rock or plank in a pile that stays still is drawn from a coarser one (a
    * running generator's piles are left as they were).
    */
-  const sourceOf = (element: PileElement, still: boolean): keyof typeof sources => {
+  const sourceOf = (
+    element: PileElement,
+    still: boolean,
+  ): keyof typeof sources => {
     const tiny = still && Math.max(element.sx, element.sy, element.sz) < TINY;
 
     if (element.shape === "rock" || element.shape === "slab") {
@@ -836,7 +876,9 @@ export function createPiles(layout: ArenaLayout): THREE.Group {
       );
 
       return (
-        tiny && element.shape === "rock" ? `pebble${cut}` : `${element.shape}${cut}`
+        tiny && element.shape === "rock"
+          ? `pebble${cut}`
+          : `${element.shape}${cut}`
       ) as keyof typeof sources;
     }
 
@@ -863,6 +905,12 @@ export function createPiles(layout: ArenaLayout): THREE.Group {
     // (Bags, bricks, boards, rocks and slabs are one mesh: same material, same
     // attributes, so a heap of them costs one draw call.)
     const parts: Record<string, THREE.BufferGeometry[]> = {};
+    // With tiles, the mesh of pieces is drawn from two cuts (see PileDetail.ts):
+    // the pieces that have a coarser cut are kept apart, whole in `only` and
+    // coarse in `coarse`, and those that do not (bricks, splinters, pebbles)
+    // stay in `parts` and are drawn in both, stored once.
+    const only: Record<string, THREE.BufferGeometry[]> = {};
+    const coarse: Record<string, THREE.BufferGeometry[]> = {};
 
     for (const pile of piles) {
       for (const element of pile.elements) {
@@ -882,32 +930,57 @@ export function createPiles(layout: ArenaLayout): THREE.Group {
           ? `@${Math.floor((pile.x + element.x) / tile)},${Math.floor((pile.z + element.z) / tile)}`
           : "";
 
-        (parts[shape + where] ??= []).push(
+        const cut = (source: THREE.BufferGeometry): THREE.BufferGeometry =>
           placed(
             pile.kind,
-            element.finish ? masonrySource(element, masonry) : sources[key],
+            source,
             element,
             pile.baseY,
             pile.x,
             pile.z,
             element.shape === "plank",
-          ),
-        );
+          );
+        const farKey = tile && shape === "piece" ? farOf(key) : key;
+
+        if (farKey === key) {
+          (parts[shape + where] ??= []).push(
+            cut(
+              element.finish ? masonrySource(element, masonry) : sources[key],
+            ),
+          );
+        } else {
+          (only[shape + where] ??= []).push(cut(sources[key]));
+          (coarse[shape + where] ??= []).push(cut(sources[farKey]));
+        }
       }
     }
 
-    for (const part of Object.keys(parts)) {
-      const list = parts[part];
+    for (const part of new Set([...Object.keys(parts), ...Object.keys(only)])) {
+      const shared = parts[part] ?? [];
+      const whole = only[part] ?? [];
+      const coarser = coarse[part] ?? [];
       const shape = part.split("@")[0];
 
-      if (list.length === 0) {
+      if (shared.length + whole.length === 0) {
         continue;
       }
 
-      const merged = mergeGeometries(list, false);
+      const counted = (geometries: THREE.BufferGeometry[]): number =>
+        geometries.reduce((n, g) => n + (g.index?.count ?? 0), 0);
+      const sharedCount = counted(shared);
+      const wholeCount = counted(whole);
+      const coarseCount = counted(coarser);
+      // (A tile whose far cut is hardly smaller keeps its one cut.)
+      const twin =
+        coarseCount + sharedCount < (wholeCount + sharedCount) * 0.85;
+      // [whole only | in both | coarse only]: near is the first two, far the last two.
+      const merged = mergeGeometries(
+        twin ? [...whole, ...shared, ...coarser] : [...whole, ...shared],
+        false,
+      );
 
-      for (const part of list) {
-        part.dispose();
+      for (const piece of [...whole, ...shared, ...coarser]) {
+        piece.dispose();
       }
 
       const materials: Record<string, THREE.Material> = {
@@ -930,6 +1003,16 @@ export function createPiles(layout: ArenaLayout): THREE.Group {
       mesh.name = `${label}-${part}`;
       mesh.castShadow = true;
       mesh.receiveShadow = true;
+
+      if (twin) {
+        const ranges: PileRanges = {
+          near: { start: 0, count: wholeCount + sharedCount },
+          far: { start: wholeCount, count: sharedCount + coarseCount },
+        };
+
+        mesh.userData[PILE_RANGES] = ranges;
+      }
+
       into.add(mesh);
     }
   };

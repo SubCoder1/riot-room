@@ -15,6 +15,9 @@ import {
   roomCullingWanted,
 } from "../rendering/visibility";
 import { RoomVisibility } from "../rendering/visibility/runtime";
+import { addDepthFirst, depthFirstWanted } from "../rendering/DepthFirst";
+import { ShadowCache, shadowCacheWanted } from "../rendering/ShadowCache";
+import { PileDetail, pileDetailWanted } from "../world/PileDetail";
 import { NO_ROOM_CULLING, roomBoxes } from "../rendering/visibility/signature";
 import { InputManager } from "../input/InputManager";
 import { Player } from "../player/Player";
@@ -970,6 +973,7 @@ export class Game {
       this.collision.groundHeight(x, z, fromY);
     this.fireView.lineClear = (x0, y, z0, x1, z1) =>
       this.collision.segmentClearFraction(x0, y, z0, x1, y, z1) >= 0.999;
+    this.fireView.worldChanges = () => this.collision.changes;
     this.renderer.scene.add(this.fireView.group);
     this.renderer.scene.add(this.fuelSpillView.group);
     this.renderer.scene.add(this.explosionView.group);
@@ -1009,11 +1013,31 @@ export class Game {
     THREE.Cache.clear();
     THREE.Cache.enabled = false;
 
+    // (Before the warm-up, so the copies' shaders are built there too.)
+    if (depthFirstWanted()) {
+      addDepthFirst(this.arena.group);
+    }
+
+    // (Heaps far from the eye are drawn from a coarser cut: see PileDetail.ts.)
+    if (pileDetailWanted()) {
+      this.pileDetail = new PileDetail(this.arena.group);
+    }
+
     report("Compiling shaders", 2);
     await this.warmUpPrompt();
     await this.warmUp();
     // (After the warm-up: it shows everything and culls nothing while it runs.)
     await this.startRoomVisibility();
+
+    // (After the culling, so it sees the camera as the culling sets it up.)
+    if (shadowCacheWanted() && !this.disposed) {
+      this.shadowCache = new ShadowCache(
+        this.renderer.renderer,
+        this.renderer.scene,
+      );
+      this.shadowCache.install();
+    }
+
     performance.mark("rr:ready");
 
     this.lastFrameTime = performance.now();
@@ -1285,6 +1309,7 @@ export class Game {
     // (Each room's lamp lists, as three will draw the lights: nothing to do
     // unless a light was shown, hidden or added.)
     syncLightLists(this.renderer.scene);
+    this.pileDetail?.update(this.renderer.camera.position);
     this.renderer.render();
 
     // ----------------------------------------------------------
@@ -1972,6 +1997,9 @@ export class Game {
 
   /** Skips drawing what cannot be seen from inside the NW yard or the Ruins. */
   private roomVisibility: RoomVisibility | null = null;
+  /** The still scenery's shadow depth, kept between frames. */
+  private shadowCache: ShadowCache | null = null;
+  private pileDetail: PileDetail | null = null;
   private disposed = false;
 
   /**
@@ -4884,6 +4912,8 @@ export class Game {
 
   public dispose(): void {
     this.disposed = true;
+    this.shadowCache?.dispose();
+    this.pileDetail?.dispose();
     this.roomVisibility?.dispose();
     this.armoryView.dispose();
     this.tacticalMap.dispose();

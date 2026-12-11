@@ -5,21 +5,25 @@ import { describe, expect, it } from "vitest";
 
 import {
   LAMP_DATA,
+  LAMP_GRID,
   buildLightRegions,
   installLightRegions,
   lampTexture,
   syncLightLists,
+  type Held,
+  type LightRegions,
 } from "../../src/world/LightRegions";
 import { nightLights } from "../../src/world/NightLights";
 import { ARENA_LAYOUT } from "../../src/world/UpperFloorMap";
 
 /**
  * The lamps without shadows reach the shader through the lamp texture: their
- * values, and for each (room, door) a pixel can be in, the list of lamps to
- * ask (see syncLightLists). The lists must offer every lamp the region test
- * (lrAllow) lets light a pixel, and none twice, and the values must be the ones
- * three itself would hand the shader: the lighting is then exactly what it is
- * with every lamp asked at every pixel. Read here the way the shader reads it,
+ * values, and for each cell of the map the list of lamps a pixel in it asks
+ * (see writeLists), after those every pixel asks. Together they must offer every
+ * lamp that would give a pixel light (in reach, in its cone, and let by the
+ * region test lrAllow), and none twice, and the values must be the ones three
+ * itself would hand the shader: the lighting is then exactly what it is with
+ * every lamp asked at every pixel. Read here the way the shader reads it,
  * with the map's own lamps, as the game makes them, plus a few lights like the
  * game's own (moving, untagged), over a grid of points.
  */
@@ -28,11 +32,14 @@ const STEP = 0.0004;
 const chunks = THREE.ShaderChunk as unknown as Record<string, string>;
 const originalBegin = chunks.lights_fragment_begin;
 
+/** The regions the scene below was made with. */
+let regions: LightRegions;
+
 /** The map's lamps as Arena makes them, and some of the game's own lights. */
 function makeScene(): THREE.Scene {
   const scene = new THREE.Scene();
   const lights = nightLights(ARENA_LAYOUT);
-  const regions = buildLightRegions(ARENA_LAYOUT, lights);
+  regions = buildLightRegions(ARENA_LAYOUT, lights);
 
   installLightRegions(regions.glsl);
 
@@ -109,27 +116,16 @@ describe("Lamp lists (each region's lamps for the lighting shader)", () => {
 
   const pars = chunks.lights_pars_begin;
   const begin = chunks.lights_fragment_begin;
-  const rmMin = grab(pars, "RM_MIN") as number[][];
-  const rmMax = grab(pars, "RM_MAX") as number[][];
-  const rmId = grab(pars, "RM_ID") as number[];
-  const drMin = grab(pars, "DR_MIN") as number[][];
-  const drMax = grab(pars, "DR_MAX") as number[][];
-  const drRoom = grab(pars, "DR_ROOM") as number[];
   const upOf = grab(pars, "UP_OF") as number[];
-  const roomCount = Number(/const int LR_ROOMS = (\d+);/.exec(pars)![1]);
-  const inBox = (p: number[], a: number[], b: number[]): boolean =>
-    p[0] >= a[0] &&
-    p[1] >= a[1] &&
-    p[2] >= a[2] &&
-    p[0] <= b[0] &&
-    p[1] <= b[1] &&
-    p[2] <= b[2];
-  const locate = (p: number[]): [number, number] => {
-    const room = rmMin.findIndex((a, i) => inBox(p, a, rmMax[i]));
-    const door = drMin.findIndex((a, i) => inBox(p, a, drMax[i]));
-
-    return [room < 0 ? -1 : rmId[room], door < 0 ? -1 : drRoom[door]];
-  };
+  // The first box holding the point answers, as in the shader (which searches
+  // them in halves: see roomSearch.test.ts).
+  const first = (boxes: Held[], p: number[]): number =>
+    boxes.find((b) => p.every((v, i) => v >= b.min[i] && v <= b.max[i]))
+      ?.value ?? -1;
+  const locate = (p: number[]): [number, number] => [
+    first(regions.rooms, p),
+    first(regions.doors, p),
+  ];
   // lrAllow, as the shader asks it.
   const allow = (
     decay: number,
@@ -185,85 +181,40 @@ describe("Lamp lists (each region's lamps for the lighting shader)", () => {
 
   // The lamp texture, read as the shader reads it.
   const values = (): Float32Array => lampTexture.image.data as Float32Array;
-  const asked = (inRoom: number, atDoor: number, spot: boolean): number[] => {
-    const pair =
-      (LAMP_DATA.pairsAt + (inRoom + 1) * (roomCount + 1) + atDoor + 1) * 4;
-    const from = values()[pair + (spot ? 2 : 0)];
-    const count = values()[pair + (spot ? 3 : 1)];
+  const { across, deep, heights, size } = LAMP_GRID;
+  const cellCount = across * deep * (heights.length + 1);
+  const clamp = (v: number, most: number): number =>
+    Math.min(Math.max(v, 0), most);
+  const cellOf = ([x, y, z]: number[]): number =>
+    (heights.filter((at) => y >= at).length * deep +
+      clamp(Math.floor((z - LAMP_GRID.z) / size), deep - 1)) *
+      across +
+    clamp(Math.floor((x - LAMP_GRID.x) / size), across - 1);
+  const numbers = (from: number, count: number): number[] => {
+    expect(from + count).toBeLessThanOrEqual(values().length);
 
-    expect((from + count) * 4).toBeLessThanOrEqual(values().length);
-
-    return Array.from({ length: count }, (_, k) => values()[(from + k) * 4]);
+    return [...values().subarray(from, from + count)];
   };
-  const everyList = (spot: boolean): number[][] => {
-    const lists: number[][] = [];
+  const inCell = (cell: number, spot: boolean): number[] => {
+    const head = (LAMP_DATA.cellsAt + cell) * 4;
 
-    for (let inRoom = -1; inRoom < roomCount; inRoom++) {
-      for (let atDoor = -1; atDoor < roomCount; atDoor++) {
-        lists.push(asked(inRoom, atDoor, spot));
-      }
-    }
-
-    return lists;
+    return numbers(
+      values()[head + (spot ? 2 : 0)],
+      values()[head + (spot ? 3 : 1)],
+    );
   };
+  const everywhere = (spot: boolean): number[] =>
+    numbers(
+      (spot ? LAMP_DATA.globalSpotsAt : LAMP_DATA.globalPointsAt) * 4,
+      values()[LAMP_DATA.globalAt * 4 + (spot ? 1 : 0)],
+    );
+  const camera = new THREE.PerspectiveCamera(75, 1.6, 0.1, 200);
 
-  /** Over a grid of points: lamps the lists leave out, offer twice, or should not hold. */
-  const faults = (): string[] => {
-    const found = new Set<string>();
-    const at = new THREE.Vector3();
+  camera.position.set(7.3, 5.1, -11.7);
+  camera.rotation.set(-0.31, 2.2, 0.07);
 
-    for (const spot of [false, true]) {
-      const lights = ordered(spot);
-      const lists = new Map<string, number[]>();
-
-      for (let x = -34; x <= 40; x += 1)
-        for (let z = -26; z <= 26; z += 1)
-          for (const y of [-1.1, 0.1, 1.5, 3.0, 4.1, 5.5, 7.0, 8.5, 10.9]) {
-            const p = [x, y, z];
-            const [inRoom, atDoor] = locate(p);
-            const key = `${inRoom} door ${atDoor}`;
-            let offered = lists.get(key);
-
-            if (!offered) {
-              offered = asked(inRoom, atDoor, spot);
-              lists.set(key, offered);
-
-              if (new Set(offered).size !== offered.length) {
-                found.add(`a lamp twice in ${key}`);
-              }
-
-              if (offered.some((i) => !lights[i] || lights[i].castShadow)) {
-                found.add(`a lamp that is not one without a shadow in ${key}`);
-              }
-            }
-
-            lights.forEach((light, i) => {
-              if (light.castShadow || offered.includes(i)) return;
-
-              light.getWorldPosition(at);
-
-              const range = (light as THREE.PointLight).distance;
-              const inReach =
-                !(range > 0) ||
-                Math.hypot(at.x - x, at.y - y, at.z - z) <= range;
-              const decay = (light as THREE.PointLight).decay;
-
-              if (inReach && allow(decay, inRoom, atDoor, at.y, p)) {
-                found.add(`${light.name || i} missing in ${key}`);
-              }
-            });
-          }
-    }
-
-    return [...found];
-  };
-
-  /** Draws a frame as far as the lamps are concerned, and compares with three. */
-  const compareWithThree = (): void => {
-    const camera = new THREE.PerspectiveCamera(75, 1.6, 0.1, 200);
-
-    camera.position.set(7.3, 5.1, -11.7);
-    camera.rotation.set(-0.31, 2.2, 0.07);
+  /** As far as the lamps are concerned, a frame. */
+  const draw = (): void => {
     camera.updateMatrixWorld(true);
     scene.updateMatrixWorld(true);
     scene.onBeforeRender(
@@ -274,6 +225,97 @@ describe("Lamp lists (each region's lamps for the lighting shader)", () => {
       null as unknown as THREE.Material,
       null as unknown as THREE.Group,
     );
+  };
+
+  /** Over a grid of points: lamps a pixel there would miss, or be offered twice. */
+  const faults = (): string[] => {
+    draw();
+
+    const wrong = new Set<string>();
+    const at = new THREE.Vector3();
+    const aim = new THREE.Vector3();
+
+    for (const spot of [false, true]) {
+      const lights = ordered(spot);
+      const lamps = lights.map((light) => {
+        const lamp = light as THREE.SpotLight;
+
+        light.getWorldPosition(at);
+
+        return {
+          shadow: light.castShadow,
+          lit: light.intensity > 0,
+          x: at.x,
+          y: at.y,
+          z: at.z,
+          range: lamp.distance,
+          decay: lamp.decay,
+          cone: spot ? Math.cos(lamp.angle) : -2,
+          axis: spot
+            ? lamp.target.getWorldPosition(aim).sub(at).normalize().toArray()
+            : [0, 0, 0],
+          name: light.name,
+        };
+      });
+      const seen = new Set<number>();
+      const asked = everywhere(spot);
+
+      // (Heights either side of every cut, and on it.)
+      for (let x = -45; x <= 51; x += 1.5)
+        for (let z = -33; z <= 33; z += 1.5)
+          for (const y of [
+            -1.7, 0.1, 1.5, 1.9, 3.0, 3.89, 3.9, 3.92, 3.95, 4.1, 5.99, 6, 7.9,
+            8, 8.5, 10.9, 14,
+          ]) {
+            const p = [x, y, z];
+            const cell = cellOf(p);
+            const offered = new Set([...asked, ...inCell(cell, spot)]);
+
+            if (!seen.has(cell)) {
+              const all = [...asked, ...inCell(cell, spot)];
+
+              seen.add(cell);
+
+              if (offered.size !== all.length) {
+                wrong.add(`a lamp twice in cell ${cell}`);
+              }
+
+              if (all.some((i) => !lamps[i] || lamps[i].shadow)) {
+                wrong.add(`not a lamp without a shadow in cell ${cell}`);
+              }
+            }
+
+            const [inRoom, atDoor] = locate(p);
+
+            lamps.forEach((lamp, i) => {
+              if (lamp.shadow || !lamp.lit || offered.has(i)) return;
+
+              const dx = x - lamp.x;
+              const dy = y - lamp.y;
+              const dz = z - lamp.z;
+              const away = Math.hypot(dx, dy, dz);
+
+              if (lamp.range > 0 && away >= lamp.range) return;
+
+              const [ax, ay, az] = lamp.axis;
+
+              if (spot && (dx * ax + dy * ay + dz * az) / away <= lamp.cone) {
+                return;
+              }
+
+              if (allow(lamp.decay, inRoom, atDoor, lamp.y, p)) {
+                wrong.add(`${lamp.name || i} missing at ${p.join(" ")}`);
+              }
+            });
+          }
+    }
+
+    return [...wrong].slice(0, 20);
+  };
+
+  /** Draws a frame as far as the lamps are concerned, and compares with three. */
+  const compareWithThree = (): void => {
+    draw();
 
     // Three's own sums, over the same lights in the same order.
     const lights = [...ordered(false), ...ordered(true)];
@@ -324,43 +366,78 @@ describe("Lamp lists (each region's lamps for the lighting shader)", () => {
 
     expect(begin).toContain("i < NUM_POINT_LIGHT_SHADOWS");
     expect(begin).toContain("i < NUM_SPOT_LIGHT_SHADOWS");
-    expect(times(begin, "for ( int lrK = 0; lrK < lrRun.y; lrK ++ ) {")).toBe(
-      2,
-    );
+    expect(
+      times(begin, "for ( int lrK = 0; lrK < lrAll + lrRun.y; lrK ++ ) {"),
+    ).toBe(2);
     // (The lighting itself written once for each kind, whatever the number of
     // lamps: written lamp by lamp it took minutes to compile.)
     expect(times(begin, direct)).toBe(times(originalBegin, direct) + 2);
     // (No lamp without a shadow is read from three's uniform arrays.)
     expect(begin).not.toMatch(/pointLights\[ (?!i \])/);
     expect(begin).not.toMatch(/spotLights\[ (?!i \])/);
-    // (The place of a pixel's lists, as read here.)
-    expect(
-      times(
-        begin,
-        `lrData( ${LAMP_DATA.pairsAt} + ( lrInRoom + 1 ) * ( LR_ROOMS + 1 ) + lrAtDoor + 1 )`,
-      ),
-    ).toBe(2);
+    // (The place of a pixel's lists, and of its cell, as read here.)
+    expect(times(begin, `lrData( ${LAMP_DATA.cellsAt} + lrCell() )`)).toBe(2);
+    expect(pars).toContain(`return ( y * ${deep} + z ) * ${across} + x;`);
+
+    for (const at of heights) {
+      expect(pars).toContain(`int( lrWorld.y >= ${at.toFixed(3)} )`);
+    }
   });
 
-  it("offer every lamp the region test lets light a pixel, and none twice", () => {
+  it("offer every lamp that would give a pixel light, and none twice", () => {
     expect(faults()).toEqual([]);
   });
 
-  it("ask the moving lights everywhere and list a fixed untagged lamp only where it reaches", () => {
+  it("ask each pixel about few of the lamps", () => {
+    const static_ = [false, true].flatMap((spot) =>
+      ordered(spot).filter((l) => !l.castShadow && !l.userData.roaming),
+    );
+    let listed = 0;
+    let points = 0;
+
+    for (let x = -30; x <= 36; x += 2)
+      for (let z = -22; z <= 22; z += 2)
+        for (const y of [0.5, 4.5]) {
+          const cell = cellOf([x, y, z]);
+
+          listed += inCell(cell, false).length + inCell(cell, true).length;
+          points++;
+        }
+
+    expect(listed / points).toBeLessThan(static_.length / 5);
+  });
+
+  it("ask the lit moving lights everywhere, and the unlit ones nowhere", () => {
     const points = ordered(false);
     const roaming = points
       .map((l, i) => (l.userData.roaming ? i : -1))
       .filter((i) => i >= 0);
-    const fixed = points.findIndex(
-      (l) => l.position.x === 32.4 && !l.userData.roaming,
-    );
-    const lists = everyList(false);
-    const holding = lists.filter((l) => l.includes(fixed)).length;
+    const lit = roaming.filter((i) => points[i].intensity > 0);
 
     expect(roaming.length).toBe(3);
-    expect(lists.every((l) => roaming.every((i) => l.includes(i)))).toBe(true);
+    expect(lit.length).toBe(2);
+    draw();
+    expect(everywhere(false)).toEqual(lit);
+
+    points[roaming[0]].intensity = 1;
+    draw();
+    expect(everywhere(false)).toEqual(roaming);
+    points[roaming[0]].intensity = 0;
+    draw();
+  });
+
+  it("list a fixed lamp only in the cells it reaches", () => {
+    const fixed = ordered(false).findIndex(
+      (l) => l.position.x === 32.4 && !l.userData.roaming,
+    );
+    let holding = 0;
+
+    for (let cell = 0; cell < cellCount; cell++) {
+      if (inCell(cell, false).includes(fixed)) holding++;
+    }
+
     expect(holding).toBeGreaterThan(0);
-    expect(holding).toBeLessThan(lists.length / 2);
+    expect(holding).toBeLessThan(cellCount / 20);
   });
 
   it("hand the shader each lamp's values exactly as three would", () => {
@@ -388,7 +465,7 @@ describe("Lamp lists (each region's lamps for the lighting shader)", () => {
       chunks.lights_pars_begin,
       chunks.lights_fragment_begin,
     ];
-    const lists = (): number[] => [...values().subarray(LAMP_DATA.pairsAt * 4)];
+    const lists = (): number[] => [...values().subarray(LAMP_DATA.cellsAt * 4)];
     const text = texts();
     const before = lists();
     const version = material.version;
@@ -413,14 +490,26 @@ describe("Lamp lists (each region's lamps for the lighting shader)", () => {
     expect(lists()).toEqual(before);
   });
 
+  it("ask a lamp everywhere from the frame it first moves", () => {
+    const points = ordered(false);
+    const index = points.findIndex(
+      (l) => !l.castShadow && !l.userData.roaming && l.intensity > 0,
+    );
+
+    points[index].position.x += 9;
+    // (No new lists are asked for: drawing finds out.)
+    draw();
+    expect(everywhere(false)).toContain(index);
+    expect(faults()).toEqual([]);
+  });
+
   it("grow the texture rather than lose a lamp", () => {
     const rows = lampTexture.image.height;
 
-    for (let k = 0; k < 60; k++) {
-      const light = new THREE.PointLight(0xffffff, 1, 60, 2);
+    for (let k = 0; k < 90; k++) {
+      const light = new THREE.PointLight(0xffffff, 1, 24, 2);
 
-      light.userData.roaming = k % 2 === 0;
-      light.position.set(k - 30, 2, (k % 7) * 3 - 9);
+      light.position.set(((k * 17) % 61) - 28, 2, ((k * 29) % 43) - 21);
       scene.add(light);
     }
 

@@ -16,7 +16,8 @@ import type {
  * test is one comparison of whole numbers, with no extra pass.
  *
  * The lamps without shadows are lit by one loop for each kind, over the list of
- * the pixel's room and door; their values and the lists are read from a small
+ * the cell of the map the pixel is in: only the lamps that can light some point
+ * of that cell (see LAMP_GRID). Their values and the lists are read from a small
  * texture (see LAMP_DATA, and there too what this relies on inside three.js and
  * what it costs in texture slots). Written out lamp by lamp in the shader, as
  * they once were, they took each lit program some 15 s to compile, over two
@@ -80,6 +81,9 @@ export interface LightRegions {
   decays: Map<string, number>;
   /** Shader text: the constants and the function that is asked. */
   glsl: string;
+  /** The boxes a pixel is looked for in, in order: the first holding it answers. */
+  rooms: Held[];
+  doors: Held[];
 }
 
 /**
@@ -208,8 +212,87 @@ function portals(room: RoomDefinition): Box[] {
 
 const f = (n: number): string => n.toFixed(3);
 const vec = (v: readonly number[]): string => `vec3(${v.map(f).join(", ")})`;
-const list = (items: Box[], pick: "min" | "max"): string =>
-  items.map((b) => vec(b[pick])).join(", ");
+/** A box and the number to answer with for a point it holds. */
+export interface Held extends Box {
+  value: number;
+}
+
+/**
+ * A search for the first box that holds a point: the map is halved along x or z
+ * until only a few boxes are left on a side, which are tried in their order.
+ */
+export type Search =
+  { boxes: Held[] } | { axis: 0 | 2; at: number; below: Search; above: Search };
+
+/** The most boxes left to try one by one. */
+const FEW = 3;
+
+export function searchOf(boxes: Held[]): Search {
+  let best: { axis: 0 | 2; at: number; below: Held[]; above: Held[] } | null =
+    null;
+  const worst = (c: { below: Held[]; above: Held[] }): number =>
+    Math.max(c.below.length, c.above.length) * 100 +
+    c.below.length +
+    c.above.length;
+
+  for (const axis of boxes.length > FEW ? ([0, 2] as const) : []) {
+    for (const box of boxes) {
+      for (const at of [box.min[axis], box.max[axis]]) {
+        // ("below" is p < at; "above" the rest, so a face at `at` is in both.)
+        const cut = {
+          axis,
+          at,
+          below: boxes.filter((b) => b.min[axis] < at),
+          above: boxes.filter((b) => b.max[axis] >= at),
+        };
+
+        if (
+          Math.max(cut.below.length, cut.above.length) < boxes.length &&
+          (!best || worst(cut) < worst(best))
+        ) {
+          best = cut;
+        }
+      }
+    }
+  }
+
+  return best
+    ? {
+        axis: best.axis,
+        at: best.at,
+        below: searchOf(best.below),
+        above: searchOf(best.above),
+      }
+    : { boxes };
+}
+
+/** The search as shader text, setting `name` (left alone if no box holds p). */
+function searchGlsl(search: Search, name: string): string {
+  if ("boxes" in search) {
+    return search.boxes
+      .map(
+        (b) =>
+          `if ( all( greaterThanEqual( p, ${vec(b.min)} ) ) && all( lessThanEqual( p, ${vec(b.max)} ) ) ) ${name} = ${b.value};`,
+      )
+      .join("\nelse ");
+  }
+
+  const p = search.axis === 0 ? "p.x" : "p.z";
+
+  return `if ( ${p} < ${f(search.at)} ) {
+${searchGlsl(search.below, name)}
+} else {
+${searchGlsl(search.above, name)}
+}`;
+}
+
+/** The boxes as the shader will read them (to three places), with their numbers. */
+const held = (boxes: Box[], values: number[]): Held[] =>
+  boxes.map((b, i) => ({
+    min: b.min.map((n) => Number(f(n))) as Box["min"],
+    max: b.max.map((n) => Number(f(n))) as Box["max"],
+    value: values[i],
+  }));
 
 /** The distance from a point to a box (0 inside it). */
 function distanceTo(box: Box, x: number, y: number, z: number): number {
@@ -224,11 +307,13 @@ function distanceTo(box: Box, x: number, y: number, z: number): number {
 let dynamicRooms: Box[] = [];
 /** The region each of those boxes belongs to. */
 let dynamicIds: number[] = [];
-/** How many regions there are, and each one's upper level (or -1), once built. */
-let regionCount = 0;
+/** Each region's upper level (or -1), once built. */
 let regionUpOf: number[] = [];
-/** The tag (decay) each lamp of the layout was given, by its name. */
-let staticDecays = new Map<string, number>();
+/** The boxes a pixel's room and door are looked for in, as the shader has them. */
+let gridRooms: Held[] = [];
+let gridDoors: Held[] = [];
+/** What each cell of the map is like (see mapCell), once asked. */
+let mapCells: MapCell[] | null = null;
 
 /**
  * The tag for a light at (x, y, z) that moves (a fire, a blast): the room it is
@@ -359,30 +444,24 @@ export function buildLightRegions(
         return own >= 0 ? 1 : 0;
       })
       .join(", ") || "0";
-  const dn = Math.max(doorBoxes.length, 1);
-  const rl = (items: Box[], pick: "min" | "max"): string =>
-    items.length ? list(items, pick) : "vec3(0.0)";
+  const roomBoxes = held(rooms, regionOf);
+  const doorHeld = held(doorBoxes, doorRoom);
+  const findRoom = searchGlsl(searchOf(roomBoxes), "inRoom");
+  const findDoor = searchGlsl(searchOf(doorHeld), "atDoor");
 
   // For each region: the upper region of the same room (or -1). A lamp hung
   // from the roof (above 8 m) lights both levels of its room, so no edge shows.
   regionUpOf = rooms.map((_, r) => upper.get(r) ?? -1);
-  regionCount = rooms.length;
-  staticDecays = decays;
+  gridRooms = roomBoxes;
+  gridDoors = doorHeld;
+  mapCells = null;
 
   const upList = regionUpOf.join(", ") || "-1";
 
   const glsl = /* glsl */ `
-    const int LR_ROOMS = ${rooms.length};
-    const int LR_DOORS = ${doorBoxes.length};
-    const vec3 RM_MIN[${rn}] = vec3[${rn}](${rl(rooms, "min")});
-    const vec3 RM_MAX[${rn}] = vec3[${rn}](${rl(rooms, "max")});
     const vec3 AMB[${rn}] = vec3[${rn}](${ambList});
     const int SKY_OK[${rn}] = int[${rn}](${skyList});
     const int UP_OF[${rn}] = int[${rn}](${upList});
-    const int RM_ID[${rn}] = int[${rn}](${regionOf.length ? regionOf.join(", ") : "0"});
-    const vec3 DR_MIN[${dn}] = vec3[${dn}](${rl(doorBoxes, "min")});
-    const vec3 DR_MAX[${dn}] = vec3[${dn}](${rl(doorBoxes, "max")});
-    const int DR_ROOM[${dn}] = int[${dn}](${doorRoom.length ? doorRoom.join(", ") : "0"});
 
     // Once per pixel: the room it is inside (-1 if none), and the room whose
     // door it is beside (-1 if none).
@@ -394,19 +473,10 @@ export function buildLightRegions(
       inRoom = -1;
       atDoor = -1;
 
-      for ( int r = 0; r < LR_ROOMS; r ++ ) {
-        if ( all( greaterThanEqual( p, RM_MIN[ r ] ) ) && all( lessThanEqual( p, RM_MAX[ r ] ) ) ) {
-          inRoom = RM_ID[ r ];
-          break;
-        }
-      }
+      // (Written out, not looped over arrays: far cheaper for every pixel.)
+      ${findRoom}
 
-      for ( int k = 0; k < LR_DOORS; k ++ ) {
-        if ( all( greaterThanEqual( p, DR_MIN[ k ] ) ) && all( lessThanEqual( p, DR_MAX[ k ] ) ) ) {
-          atDoor = DR_ROOM[ k ];
-          break;
-        }
-      }
+      ${findDoor}
     }
 
     // How much of the ambient light a pixel gets. The Ruins chamber falls into
@@ -462,8 +532,26 @@ export function buildLightRegions(
     }
   `;
 
-  return { decays, glsl };
+  return { decays, glsl, rooms: roomBoxes, doors: doorHeld };
 }
+
+/**
+ * The cells the map is cut into for the lamp lists: squares of `size` metres from
+ * (x, z), in layers cut at `heights`. A point beyond the outer cells counts as in
+ * the nearest of them. (The cuts at 3.9 are the deck rule's own: see lrAllow.)
+ */
+export const LAMP_GRID = {
+  x: -42,
+  z: -33,
+  size: 3,
+  across: 30,
+  deep: 22,
+  heights: [1.9, 3.9, 3.95, 6, 8],
+} as const;
+
+/** How many cells there are. */
+const CELLS =
+  LAMP_GRID.across * LAMP_GRID.deep * (LAMP_GRID.heights.length + 1);
 
 /**
  * The lamps without shadows as the shader reads them: one small texture of
@@ -473,18 +561,26 @@ export function buildLightRegions(
  *   (view position, reach | colour times strength, decay);
  * - from `spotAt`: four texels a spot lamp (view position, reach | colour,
  *   decay | direction, cone cosine | penumbra cosine);
- * - from `pairsAt`: for every (room, door) a pixel can find itself in, one
- *   texel: where its point lamps' list begins and how long it is, then the same
- *   for its spot lamps;
- * - after those: the lists, one lamp's place to a texel.
+ * - at `globalAt`: how many point lamps, then spot lamps, every pixel asks (the
+ *   moving ones that are lit); their places from `globalPointsAt` and
+ *   `globalSpotsAt`;
+ * - from `cellsAt`: one texel for each cell of the map: where its list of point
+ *   lamps begins and how long it is, then the same for its spot lamps;
+ * - after those: the cells' lists.
+ *
+ * In the lists a lamp's place is one number, four to a texel, and where a list
+ * begins is counted in numbers from the start of the texture.
  */
 export const LAMP_DATA = {
   width: 256,
   /** The rows it starts with; it grows if the lists ever need more. */
-  rows: 16,
+  rows: 32,
   pointAt: 0,
   spotAt: 256,
-  pairsAt: 512,
+  globalAt: 512,
+  globalPointsAt: 513,
+  globalSpotsAt: 545,
+  cellsAt: 576,
   /** The most lamps of each kind it has places for. */
   points: 128,
   spots: 64,
@@ -506,7 +602,16 @@ const lampValues = (): Float32Array => lampTexture.image.data as Float32Array;
 
 const LAMP_DATA_GLSL = /* glsl */ `
 uniform highp sampler2D lrLampData;
-vec4 lrData( int at ) { return texelFetch( lrLampData, ivec2( at & ${LAMP_DATA.width - 1}, at >> ${Math.log2(LAMP_DATA.width)} ), 0 ); }`;
+vec4 lrData( int at ) { return texelFetch( lrLampData, ivec2( at & ${LAMP_DATA.width - 1}, at >> ${Math.log2(LAMP_DATA.width)} ), 0 ); }
+// A number of the lists, four to a texel.
+int lrEntry( int at ) { vec4 four = lrData( at >> 2 ); return int( four[ at & 3 ] ); }
+// The cell of the map this pixel is in (see LAMP_GRID).
+int lrCell() {
+	int x = clamp( int( floor( ( lrWorld.x - ( ${f(LAMP_GRID.x)} ) ) / ${f(LAMP_GRID.size)} ) ), 0, ${LAMP_GRID.across - 1} );
+	int z = clamp( int( floor( ( lrWorld.z - ( ${f(LAMP_GRID.z)} ) ) / ${f(LAMP_GRID.size)} ) ), 0, ${LAMP_GRID.deep - 1} );
+	int y = ${LAMP_GRID.heights.map((at) => `int( lrWorld.y >= ${f(at)} )`).join(" + ")};
+	return ( y * ${LAMP_GRID.deep} + z ) * ${LAMP_GRID.across} + x;
+}`;
 
 /**
  * Gives every lit material's program the lamp texture.
@@ -655,7 +760,7 @@ ${LAMP_DATA_GLSL}`;
 
   // With the lamp lists made: three's own loops run over the lamps with
   // shadows only (they come first in its arrays), and the lamps without are lit
-  // by the loops over the lists of this pixel's room and door (see lampLoop).
+  // by the loops over the lists of this pixel's cell (see lampLoop).
   const pointLoop = "for ( int i = 0; i < NUM_POINT_LIGHTS; i ++ ) {";
   const spotLoop = "for ( int i = 0; i < NUM_SPOT_LIGHTS; i ++ ) {";
   const afterPoint = "#if ( NUM_SPOT_LIGHTS > 0 ) && defined( RE_Direct )";
@@ -683,24 +788,12 @@ function tagOf(decay: number): number {
   return Math.floor((decay - 2) / STEP + 0.5);
 }
 
-/** One kind of lamp's lists (places in three's order of that kind). */
-interface KindLists {
-  /** The lamps asked at every pixel. */
-  global: number[];
-  /** Per region + 1 (0: outdoors): the lamps that may light a pixel in it. */
-  rooms: number[][];
-  /** Per region: the lamps that may light a pixel at its doors. */
-  doors: number[][];
-  /** The outdoor lamps, for a pixel inside a room at its own door. */
-  outdoors: number[];
-}
-
 /**
  * The shader code that lights a pixel with one kind of lamp without shadows
- * (`P`: point, `S`: spot): ONE loop over the list of the pixel's room and door
- * (see writeLists), each lamp read from the lamp texture and asked exactly what
- * three's own loop asks of a lamp. The text is the same whatever the lamps are,
- * and holds the lighting calculation once.
+ * (`P`: point, `S`: spot): ONE loop over the lamps asked everywhere and then
+ * those of the pixel's cell (see writeLists), each lamp read from the lamp
+ * texture and asked exactly what three's own loop asks of a lamp. The text is
+ * the same whatever the lamps are, and holds the lighting calculation once.
  */
 function lampLoop(kind: "P" | "S"): string {
   const point = kind === "P";
@@ -710,6 +803,8 @@ function lampLoop(kind: "P" | "S"): string {
   const shadows = point ? "NUM_POINT_LIGHT_SHADOWS" : "NUM_SPOT_LIGHT_SHADOWS";
   const base = point ? LAMP_DATA.pointAt : LAMP_DATA.spotAt;
   const stride = point ? 2 : 4;
+  const everywhere =
+    (point ? LAMP_DATA.globalPointsAt : LAMP_DATA.globalSpotsAt) * 4;
   const cone = point
     ? ""
     : /* glsl */ `
@@ -721,10 +816,11 @@ function lampLoop(kind: "P" | "S"): string {
   return /* glsl */ `
 #if ( ${count} > ${shadows} ) && defined( RE_Direct )
 	{
-		ivec2 lrRun = ivec2( lrData( ${LAMP_DATA.pairsAt} + ( lrInRoom + 1 ) * ( LR_ROOMS + 1 ) + lrAtDoor + 1 ).${point ? "xy" : "zw"} );
+		ivec2 lrRun = ivec2( lrData( ${LAMP_DATA.cellsAt} + lrCell() ).${point ? "xy" : "zw"} );
+		int lrAll = int( lrData( ${LAMP_DATA.globalAt} ).${point ? "x" : "y"} );
 		${type} lrLamp;
-		for ( int lrK = 0; lrK < lrRun.y; lrK ++ ) {
-			int lrAt = ${base} + ${stride} * int( lrData( lrRun.x + lrK ).x );
+		for ( int lrK = 0; lrK < lrAll + lrRun.y; lrK ++ ) {
+			int lrAt = ${base} + ${stride} * lrEntry( lrK < lrAll ? ${everywhere} + lrK : lrRun.x + lrK - lrAll );
 			vec4 lrA = lrData( lrAt );
 			vec3 lrTo = lrA.xyz - geometryPosition;
 			// (Past its reach a lamp gives nothing: nothing more of it is read.)
@@ -755,8 +851,35 @@ const tint = new THREE.Color();
  * colour times strength. (Three does the same sums in WebGLLights.)
  */
 function writeLamps(camera: THREE.Camera): void {
+  // A lamp that has changed since it was listed by cell is asked everywhere
+  // from now on, and the lists are written without it, before it is drawn.
+  if (hasMoved()) {
+    writeLists();
+  }
+
   const view = camera.matrixWorldInverse;
   const data = lampValues();
+
+  // The lamps every pixel asks: the moving ones that give light just now.
+  for (const kind of ["P", "S"] as const) {
+    const from =
+      (kind === "P" ? LAMP_DATA.globalPointsAt : LAMP_DATA.globalSpotsAt) * 4;
+    let count = 0;
+
+    ordered[kind].forEach((light, i) => {
+      const { r, g, b } = (light as THREE.PointLight).color;
+
+      if (
+        !light.castShadow &&
+        askedEverywhere(light) &&
+        light.intensity !== 0 &&
+        (r !== 0 || g !== 0 || b !== 0)
+      ) {
+        data[from + count++] = i;
+      }
+    });
+    data[LAMP_DATA.globalAt * 4 + (kind === "P" ? 0 : 1)] = count;
+  }
 
   ordered.P.forEach((light, i) => {
     if (light.castShadow) {
@@ -835,13 +958,212 @@ function holdTexels(texels: number): void {
   lampTexture.image = { data, width: LAMP_DATA.width, height };
 }
 
+/** One cell of the map, as the lamp lists need to know it. */
+interface MapCell {
+  /** Every point of it, and a little over. */
+  box: Box;
+  /** The heights its own points lie between. */
+  low: number;
+  high: number;
+  /** The rooms, and the doors' rooms, its points can find themselves in. */
+  rooms: Set<number>;
+  doors: Set<number>;
+  /** All of it is outside the open middle of the map (see lrAllow). */
+  under: boolean;
+}
+
+/** Further than anything: where the outer cells reach to. */
+const FAR = 10000;
+/** How much more than itself a cell is taken to be (m). */
+const SPARE = 0.05;
+
+/** What a point of `cell` may be told it is in: -1 unless one box holds it all. */
+function found(boxes: Held[], cell: Box): Set<number> {
+  const values = new Set<number>();
+  let held = false;
+
+  for (const box of boxes) {
+    if ([0, 1, 2].every((i) => box.min[i] <= cell.max[i] && box.max[i] >= cell.min[i])) {
+      values.add(box.value);
+      held ||= [0, 1, 2].every((i) => box.min[i] <= cell.min[i] && box.max[i] >= cell.max[i]);
+    }
+  }
+
+  if (!held) {
+    values.add(-1);
+  }
+
+  return values;
+}
+
+/** The cells, in the shader's order (see lrCell). */
+function cells(): MapCell[] {
+  if (mapCells) {
+    return mapCells;
+  }
+
+  const { x, z, size, across, deep, heights } = LAMP_GRID;
+  const edge = (from: number, i: number, count: number): [number, number] => [
+    i === 0 ? -FAR : from + i * size - SPARE,
+    i === count - 1 ? FAR : from + (i + 1) * size + SPARE,
+  ];
+
+  mapCells = Array.from({ length: CELLS }, (_, at) => {
+    const layer = Math.floor(at / (across * deep));
+    const [x0, x1] = edge(x, at % across, across);
+    const [z0, z1] = edge(z, Math.floor(at / across) % deep, deep);
+    const low = layer === 0 ? -FAR : heights[layer - 1];
+    const high = layer === heights.length ? FAR : heights[layer];
+    const box: Box = {
+      min: [x0, low - SPARE, z0],
+      max: [x1, high + SPARE, z1],
+    };
+
+    return {
+      box,
+      low,
+      high,
+      rooms: found(gridRooms, box),
+      doors: found(gridDoors, box),
+      under: x0 > 18 || x1 < -18 || z0 > 12 || z1 < -12,
+    };
+  });
+
+  return mapCells;
+}
+
 /**
- * Writes into the lamp texture, for every (room, door) a pixel can find itself
- * in, which lamps it asks, in order: the lamps asked everywhere, those of its
- * room (outdoors: the outdoor lamps), those of the room whose door it is at,
- * and, at its own room's door, the outdoor lamps.
+ * Whether the region test (lrAllow) can let a lamp light any point of a cell. A
+ * lamp near one of the test's heights is given the benefit of the doubt: which
+ * side of it the shader finds the lamp is not for the lists to guess.
  */
-function writeLists(made: Record<"P" | "S", KindLists>): void {
+function mayAllow(decay: number, lampY: number, cell: MapCell): boolean {
+  const tag = tagOf(Math.fround(decay));
+  const room = tag - 2;
+  const roof = room >= 0 && lampY > 7.7 ? (regionUpOf[room] ?? -1) : -1;
+  const ok =
+    tag <= 0 ||
+    cell.rooms.has(room) ||
+    (roof >= 0 && cell.rooms.has(roof)) ||
+    (room >= 0
+      ? cell.doors.has(room)
+      : [...cell.doors].some((door) => door >= 0 && cell.rooms.has(door)));
+
+  if (!ok || (tag > 0 && room >= 0)) {
+    return ok;
+  }
+
+  const deck = lampY > 4.15 && lampY < 11.95;
+
+  if (!deck && !cell.under) {
+    return true;
+  }
+
+  return !(
+    (cell.high <= 3.9 && lampY > 4.15) ||
+    (cell.low >= 3.95 && lampY < 3.75)
+  );
+}
+
+const lampAt = new THREE.Vector3();
+const lampAim = new THREE.Vector3();
+const toCell = new THREE.Vector3();
+
+/** Calls `add` with every cell some point of which the lamp can light. */
+function cellsLit(light: THREE.Light, add: (cell: number) => void): void {
+  const { distance: range, decay } = light as THREE.PointLight;
+  const spot = (light as THREE.SpotLight).isSpotLight
+    ? (light as THREE.SpotLight)
+    : null;
+
+  light.getWorldPosition(lampAt);
+  spot?.target.getWorldPosition(lampAim).sub(lampAt).normalize();
+
+  cells().forEach((cell, at) => {
+    const { min, max } = cell.box;
+
+    // (Nil past its distance; none given, it reaches without end.)
+    if (range > 0 && !reaches(lampAt, range, cell.box)) {
+      return;
+    }
+
+    if (spot) {
+      // The ball round the cell against the cone.
+      toCell.set(
+        (min[0] + max[0]) / 2 - lampAt.x,
+        (min[1] + max[1]) / 2 - lampAt.y,
+        (min[2] + max[2]) / 2 - lampAt.z,
+      );
+
+      const away = toCell.length();
+      const round = Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2;
+
+      if (
+        away > round &&
+        Math.acos(THREE.MathUtils.clamp(toCell.dot(lampAim) / away, -1, 1)) -
+          Math.asin(round / away) >
+          spot.angle + 0.001
+      ) {
+        return;
+      }
+    }
+
+    if (mayAllow(decay, lampAt.y, cell)) {
+      add(at);
+    }
+  });
+}
+
+/** Everything of a lamp that its place in the lists comes from. */
+function shapeOf(light: THREE.Light, out: number[]): number[] {
+  const lamp = light as THREE.SpotLight;
+  const place = light.matrixWorld.elements;
+
+  out[0] = place[12];
+  out[1] = place[13];
+  out[2] = place[14];
+  out[3] = lamp.distance;
+  out[4] = lamp.decay;
+  out[5] = lamp.isSpotLight ? lamp.angle : 0;
+  out[6] = lamp.isSpotLight ? lamp.target.matrixWorld.elements[12] : 0;
+  out[7] = lamp.isSpotLight ? lamp.target.matrixWorld.elements[13] : 0;
+  out[8] = lamp.isSpotLight ? lamp.target.matrixWorld.elements[14] : 0;
+
+  return out;
+}
+
+/** Lamps that have changed after being listed: asked everywhere from then on. */
+const moved = new WeakSet<THREE.Light>();
+/** The lamps listed by cell, as they were when listed. */
+let listedAs: { light: THREE.Light; shape: number[] }[] = [];
+const shapeNow: number[] = [];
+
+/** Asked at every pixel: a light marked `roaming` (a flame, a blast), or one that has moved. */
+const askedEverywhere = (light: THREE.Light): boolean =>
+  light.userData.roaming === true || moved.has(light);
+
+/** Whether a listed lamp has changed since; those that have are marked. */
+function hasMoved(): boolean {
+  let any = false;
+
+  for (const { light, shape } of listedAs) {
+    if (
+      !moved.has(light) &&
+      shapeOf(light, shapeNow).some((v, i) => Math.abs(v - shape[i]) > 1e-6)
+    ) {
+      moved.add(light);
+      any = true;
+    }
+  }
+
+  return any;
+}
+
+/**
+ * Writes into the lamp texture, for every cell of the map, which of the lamps
+ * that stay put it asks: those that can light some point of it.
+ */
+function writeLists(): void {
   if (
     ordered.P.length > LAMP_DATA.points ||
     ordered.S.length > LAMP_DATA.spots
@@ -849,65 +1171,53 @@ function writeLists(made: Record<"P" | "S", KindLists>): void {
     throw new Error("More lamps than the lamp texture has places for.");
   }
 
-  const side = regionCount + 1;
-  const first = LAMP_DATA.pairsAt + side * side;
-  const pairs: number[] = [];
-  const entries: number[] = [];
-  // Where each list already written starts: most rooms and doors share one.
-  const seen = new Map<string, number>();
-  const at = new THREE.Vector3();
-  const run = (indexes: number[]): number => {
-    const key = indexes.join(",");
-    let start = seen.get(key);
+  const lists = (["P", "S"] as const).map((kind) => {
+    const byCell: number[][] = Array.from({ length: CELLS }, () => []);
 
-    if (start === undefined) {
-      start = first + entries.length;
-      entries.push(...indexes);
-      seen.set(key, start);
-    }
-
-    return start;
-  };
-
-  for (let inRoom = -1; inRoom < regionCount; inRoom++) {
-    for (let atDoor = -1; atDoor < regionCount; atDoor++) {
-      for (const kind of ["P", "S"] as const) {
-        const lists = made[kind];
-        const asked = [...lists.global, ...(lists.rooms[inRoom + 1] ?? [])];
-
-        if (atDoor >= 0 && atDoor !== inRoom) {
-          for (const index of lists.doors[atDoor] ?? []) {
-            // (A roof lamp of that room lighting this, its upper level, was
-            // asked with this room's own lamps.)
-            const roofAsked =
-              inRoom >= 0 &&
-              regionUpOf[atDoor] === inRoom &&
-              ordered[kind][index].getWorldPosition(at).y > 8;
-
-            if (!roofAsked) {
-              asked.push(index);
-            }
-          }
-        }
-
-        if (atDoor >= 0 && atDoor === inRoom) {
-          asked.push(...lists.outdoors);
-        }
-
-        pairs.push(run(asked), asked.length);
+    ordered[kind].forEach((light, index) => {
+      if (light.castShadow || askedEverywhere(light)) {
+        return;
       }
+
+      cellsLit(light, (cell) => byCell[cell].push(index));
+    });
+
+    return byCell;
+  });
+
+  listedAs = [...ordered.P, ...ordered.S]
+    .filter((light) => !light.castShadow && !askedEverywhere(light))
+    .map((light) => ({ light, shape: shapeOf(light, []) }));
+
+  const first = (LAMP_DATA.cellsAt + CELLS) * 4;
+  const heads: number[] = [];
+  const entries: number[] = [];
+  // Where each list already written starts: many cells share one.
+  const seen = new Map<string, number>();
+
+  for (let cell = 0; cell < CELLS; cell++) {
+    for (const byCell of lists) {
+      const asked = byCell[cell];
+      const key = asked.join(",");
+      let start = seen.get(key);
+
+      if (start === undefined) {
+        start = first + entries.length;
+        entries.push(...asked);
+        seen.set(key, start);
+      }
+
+      heads.push(start, asked.length);
     }
   }
 
-  holdTexels(first + entries.length);
+  holdTexels(LAMP_DATA.cellsAt + CELLS + Math.ceil(entries.length / 4));
 
   const data = lampValues();
 
-  data.fill(0, LAMP_DATA.pairsAt * 4);
-  data.set(pairs, LAMP_DATA.pairsAt * 4);
-  entries.forEach((index, k) => {
-    data[(first + k) * 4] = index;
-  });
+  data.fill(0, LAMP_DATA.cellsAt * 4);
+  data.set(heads, LAMP_DATA.cellsAt * 4);
+  data.set(entries, first);
   lampTexture.needsUpdate = true;
 }
 
@@ -915,32 +1225,10 @@ function writeLists(made: Record<"P" | "S", KindLists>): void {
 let listedSignature = "";
 let knownLights: THREE.Light[] | null = null;
 let framesSinceSearch = 0;
-const worldPosition = new THREE.Vector3();
-/**
- * The untagged lamps listed by their reach (see syncLightLists), and where
- * each stood when listed; and those that have since moved, which are asked
- * everywhere from then on (a lamp that moves would otherwise be listed again
- * every frame).
- */
-const placedAt = new Map<THREE.Light, THREE.Vector3>();
-const moving = new WeakSet<THREE.Light>();
 
 /** Whether a lamp's light can reach into a box at all (it is nil past `distance`). */
 function reaches(position: THREE.Vector3, range: number, box: Box): boolean {
   return distanceTo(box, position.x, position.y, position.z) <= range + 0.01;
-}
-
-/** Whether a lamp's whole reach lies inside one room's box (none of it outdoors). */
-function enclosed(position: THREE.Vector3, range: number): boolean {
-  return dynamicRooms.some(
-    (b) =>
-      position.x - range >= b.min[0] &&
-      position.x + range <= b.max[0] &&
-      position.y - range >= b.min[1] &&
-      position.y + range <= b.max[1] &&
-      position.z - range >= b.min[2] &&
-      position.z + range <= b.max[2],
-  );
 }
 
 /** Whether three draws this object: it and everything it hangs from are shown. */
@@ -1001,34 +1289,10 @@ export function syncLightLists(scene: THREE.Object3D): void {
 
   ordered = lists;
 
-  // A lamp is listed by its room only if its tag is the one the layout gave
-  // it (a moving light is retagged every frame: it is asked everywhere).
-  const roomOf = (light: THREE.Light): number | null => {
-    const decay = (light as THREE.PointLight).decay;
-    const given = staticDecays.get(light.name);
-
-    if (given === undefined || given !== decay || tagOf(decay) <= 0) {
-      return null;
-    }
-
-    return tagOf(decay) - 2;
-  };
-  // An untagged lamp listed by its reach that has moved is asked everywhere
-  // from now on (so the lists change once, not every frame it moves).
-  for (const [light, at] of placedAt) {
-    if (light.getWorldPosition(worldPosition).distanceTo(at) > 0.01) {
-      moving.add(light);
-      placedAt.delete(light);
-    }
-  }
-
   const signature = (["P", "S"] as const)
     .map((kind) =>
       lists[kind]
-        .map(
-          (l) =>
-            `${l.id}:${l.castShadow ? 1 : 0}:${roomOf(l)}:${moving.has(l) ? 1 : 0}`,
-        )
+        .map((l) => `${l.id}:${l.castShadow ? 1 : 0}:${askedEverywhere(l) ? 1 : 0}`)
         .join(","),
     )
     .join("|");
@@ -1037,92 +1301,8 @@ export function syncLightLists(scene: THREE.Object3D): void {
     return;
   }
 
-  placedAt.clear();
-
-  const made: Record<"P" | "S", KindLists> = {
-    P: { global: [], rooms: [], doors: [], outdoors: [] },
-    S: { global: [], rooms: [], doors: [], outdoors: [] },
-  };
-
-  for (const kind of ["P", "S"] as const) {
-    const global: number[] = [];
-    // Per region + 1 (0: outdoors).
-    const rooms: number[][] = Array.from({ length: regionCount + 1 }, () => []);
-    const doors: number[][] = Array.from({ length: Math.max(regionCount, 1) }, () => []);
-    const outdoors: number[] = [];
-
-    lists[kind].forEach((light, index) => {
-      if (light.castShadow) {
-        return;
-      }
-
-      const room = roomOf(light);
-      const range = (light as THREE.PointLight).distance;
-
-      light.getWorldPosition(worldPosition);
-
-      // Any other light that stays put (the Venom lights, the floodlights over
-      // glass), tagged or not: it gives nothing past its distance, so it is
-      // listed for each region its reach gets into, and for outdoors unless
-      // all of its reach is inside one room; its tag is asked at the pixel as
-      // ever. (A light marked `roaming`, which goes wherever a flame or a
-      // blast is, is asked everywhere, as is one that has moved or reaches
-      // without end.)
-      const untagged =
-        room === null &&
-        light.userData.roaming !== true &&
-        !moving.has(light) &&
-        range > 0;
-
-      if (untagged) {
-        placedAt.set(light, worldPosition.clone());
-
-        if (!enclosed(worldPosition, range)) {
-          rooms[0].push(index);
-        }
-
-        for (let region = 0; region < regionCount; region++) {
-          const inside = dynamicRooms.some(
-            (box, b) => dynamicIds[b] === region && reaches(worldPosition, range, box),
-          );
-
-          if (inside) {
-            rooms[region + 1].push(index);
-          }
-        }
-
-        return;
-      }
-
-      // (A lamp hung near the 8 m line of the roof rule is asked everywhere:
-      // which side of it the shader finds it is not for the lists to guess.)
-      if (room === null || room >= regionCount || Math.abs(worldPosition.y - 8) < 0.3) {
-        global.push(index);
-
-        return;
-      }
-
-      if (room < 0) {
-        rooms[0].push(index);
-        outdoors.push(index);
-
-        return;
-      }
-
-      rooms[room + 1].push(index);
-      doors[room].push(index);
-
-      // A roof lamp lights the upper level of its room too.
-      if (worldPosition.y > 8 && regionUpOf[room] >= 0) {
-        rooms[regionUpOf[room] + 1].push(index);
-      }
-    });
-
-    made[kind] = { global, rooms, doors, outdoors };
-  }
-
   listedSignature = signature;
-  writeLists(made);
+  writeLists();
 
   // The first time, three's loops give way to the loops over the lists.
   if (!listed) {

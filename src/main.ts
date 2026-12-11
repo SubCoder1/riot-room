@@ -2,6 +2,7 @@ import "@fontsource/bebas-neue/400.css";
 import "./style.css";
 import { loadUiFont } from "./fonts";
 import { Game } from "./game/Game";
+import { GraphicsToggle } from "./ui/GraphicsToggle";
 import { LoadingScreen } from "./ui/LoadingScreen";
 
 const app = document.querySelector<HTMLDivElement>("#app");
@@ -36,6 +37,7 @@ void (async () => {
 
     await game.ready;
     loading.finish();
+    new GraphicsToggle(document.body);
   } catch (error) {
     console.error(error);
     loading.fail("Failed to start. Reload to try again.");

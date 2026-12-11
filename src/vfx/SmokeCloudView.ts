@@ -83,6 +83,8 @@ interface CloudView extends Slot {
   slot: Slot;
   /** Each puff's distance from the camera this frame (reused). */
   distance: number[];
+  /** How many of its parts are placed (the bodies first, then the puffs). */
+  settled: number;
 }
 
 /** How many lumps a cloud has: an uneven heap, not one ball. */
@@ -186,8 +188,14 @@ const DIRECTIONS: ReadonlyArray<readonly [number, number, number]> = [
 /** How much wider (sideways) and taller the drawn cloud is than its plain ball. */
 const SPREAD_X = 1.15;
 const RISE = 2.2;
-/** Parts placed against the scenery per frame, at the start of a cloud. */
-const PLACE_PER_FRAME = 60;
+/**
+ * Parts placed against the scenery in one frame, over all the clouds together.
+ * A part is up to some two dozen line tests: sixty puffs a cloud and its bodies
+ * at once stalled the frame it started in. At this a cloud is whole in eight
+ * frames, long before it has finished swelling (four started together take
+ * thirty-two).
+ */
+const PLACE_PER_FRAME = 12;
 
 /** A cheap, repeatable 0..1 number from two numbers. */
 function hash(a: number, b: number): number {
@@ -261,14 +269,9 @@ export class SmokeCloudView {
     for (const cloud of this.smoke.clouds) {
       seen.add(cloud.id);
 
-      let view = this.views.get(cloud.id);
-
-      if (!view) {
-        view = this.create(cloud);
-        this.views.set(cloud.id, view);
+      if (!this.views.has(cloud.id)) {
+        this.views.set(cloud.id, this.create(cloud));
       }
-
-      this.pose(view, camera, time);
     }
 
     for (const [id, view] of this.views) {
@@ -277,6 +280,59 @@ export class SmokeCloudView {
         this.views.delete(id);
       }
     }
+
+    this.settle();
+
+    for (const view of this.views.values()) {
+      this.pose(view, camera, time);
+    }
+  }
+
+  /**
+   * Places this frame's share of the parts still waiting. The clouds that are
+   * waiting split it evenly, so clouds started together fill together.
+   */
+  private settle(): void {
+    const waiting = [...this.views.values()].filter(
+      (view) => view.settled < view.lobes.length + view.puffs.length,
+    );
+    let left = PLACE_PER_FRAME;
+
+    waiting.forEach((view, index) => {
+      const share = Math.ceil(left / (waiting.length - index));
+      const { cloud, lobes, puffs } = view;
+      const total = lobes.length + puffs.length;
+
+      for (let n = 0; n < share && view.settled < total; n++) {
+        // The bodies first: they are what hides what is inside the cloud.
+        if (view.settled < lobes.length) {
+          const lobe = lobes[view.settled];
+
+          this.away.copy(lobe.centre).multiplyScalar(0.85);
+          this.place(
+            lobe,
+            cloud.position,
+            this.away,
+            lobe.size * C.SMOKE_MAX_RADIUS * 0.85 * CORE_SHARE * 1.2,
+          );
+          lobe.placed = true;
+        } else {
+          const puff = puffs[view.settled - lobes.length];
+
+          this.away.copy(puff.offset).multiplyScalar(0.85);
+          this.place(
+            puff,
+            cloud.position,
+            this.away,
+            Math.max(puff.size * C.SMOKE_MAX_RADIUS * 1.15, 0.5) * 0.75,
+          );
+          puff.placed = true;
+        }
+
+        view.settled++;
+        left--;
+      }
+    });
   }
 
   /** 0 to 1: how much smoke the camera is in (drives the screen tint). */
@@ -454,7 +510,7 @@ export class SmokeCloudView {
       puff.placed = false;
     });
 
-    return { ...slot, cloud, slot, distance: puffs.map(() => 0) };
+    return { ...slot, cloud, slot, distance: puffs.map(() => 0), settled: 0 };
   }
 
   /**
@@ -618,25 +674,11 @@ export class SmokeCloudView {
     const { offset, look, color } = view.attributes;
     const alive: number[] = [];
 
-    let budget = PLACE_PER_FRAME;
-
     view.puffs.forEach((puff, i) => {
       puff.alpha = 0;
 
       if (!puff.placed) {
-        if (budget <= 0) {
-          return;
-        }
-
-        budget--;
-        this.away.copy(puff.offset).multiplyScalar(0.85);
-        this.place(
-          puff,
-          cloud.position,
-          this.away,
-          Math.max(puff.size * C.SMOKE_MAX_RADIUS * 1.15, 0.5) * 0.75,
-        );
-        puff.placed = true;
+        return;
       }
 
       const sway = 0.06 * radius;
@@ -711,14 +753,7 @@ export class SmokeCloudView {
       core.visible = false;
 
       if (!lobe.placed) {
-        this.away.copy(lobe.centre).multiplyScalar(0.85);
-        this.place(
-          lobe,
-          cloud.position,
-          this.away,
-          lobe.size * C.SMOKE_MAX_RADIUS * 0.85 * CORE_SHARE * 1.2,
-        );
-        lobe.placed = true;
+        return;
       }
 
       const size =

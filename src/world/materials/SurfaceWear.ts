@@ -1,10 +1,15 @@
 import type * as THREE from "three";
 
+import { lowGraphics } from "../../rendering/GraphicsQuality";
+import { WEAR_LATTICE_SIZE, wearLattice } from "./WearNoise";
+
 /**
  * Years of rain on a building site, laid over a material as shader code: no
- * texture, no geometry, no prop. It is worked out in world space (so
+ * picture, no geometry, no prop. It is worked out in world space (so
  * neighbouring pieces carry on each other's marks and no two places repeat),
- * and added on top of whatever the material already does.
+ * and added on top of whatever the material already does. Its noise is read
+ * from one small shared table of hashes (WearNoise) where a program has a
+ * texture unit to spare, and worked out per pixel where it has not.
  *
  *   - metal: dark painted steel with small patches of brown-orange rust,
  *     gathered at edges, corners, seams and the foot of a piece, where water
@@ -19,6 +24,11 @@ import type * as THREE from "three";
  *     crate is stained, a brick is grimy and a cable is only dusty.
  *
  * Every effect is held back: most of a surface is left as it was.
+ *
+ * Each `wxNoise` is eight hashes for every pixel (or, from the table, one
+ * read of the same blend), so where what it would be
+ * multiplied by is nothing (far from any edge, too fine to see at that distance,
+ * a dry place) it is not worked out: the `if`s below change no pixel.
  */
 export type WearKind =
   | "metal"
@@ -81,11 +91,19 @@ const COMMON = (mixed: boolean): string => /* glsl */ `
   }
 `;
 
-const NOISE = /* glsl */ `
-  float wxHash( vec3 p ) {
+/**
+ * The noise, worked out per pixel (eight hashes) or, with `lattice`, read from
+ * a texture holding those hashes (see WearNoise: one read, same blend).
+ */
+const noise = (lattice: boolean): string => /* glsl */ `
+  ${
+    lattice
+      ? "uniform highp sampler3D wxLattice;"
+      : `float wxHash( vec3 p ) {
     p = fract( p * 0.3183099 + vec3( 0.71, 0.113, 0.419 ) );
     p *= 17.0;
     return fract( p.x * p.y * p.z * ( p.x + p.y + p.z ) );
+  }`
   }
   // How big a pixel is on the surface, and how much of a pattern of f
   // cycles per metre is still there to see (a finer one is faded, not shimmered).
@@ -102,12 +120,17 @@ const NOISE = /* glsl */ `
     vec3 i = floor( x );
     vec3 f = fract( x );
     f = f * f * ( 3.0 - 2.0 * f );
-    return mix(
+    ${
+      lattice
+        ? `// The chip blends the eight points; the fade is in where it is asked.
+    return textureLod( wxLattice, ( i + f + 0.5 ) * ${(1 / WEAR_LATTICE_SIZE).toFixed(8)}, 0.0 ).r;`
+        : `return mix(
       mix( mix( wxHash( i ), wxHash( i + vec3( 1, 0, 0 ) ), f.x ),
            mix( wxHash( i + vec3( 0, 1, 0 ) ), wxHash( i + vec3( 1, 1, 0 ) ), f.x ), f.y ),
       mix( mix( wxHash( i + vec3( 0, 0, 1 ) ), wxHash( i + vec3( 1, 0, 1 ) ), f.x ),
            mix( wxHash( i + vec3( 0, 1, 1 ) ), wxHash( i + vec3( 1, 1, 1 ) ), f.x ), f.y ),
-      f.z );
+      f.z );`
+    }
   }
 `;
 
@@ -176,10 +199,11 @@ const metal = (e: string): string => /* glsl */ `
     vec3 p = vWxPos;
     float broad = wxNoise( p * 0.85 + vec3( 3.1, 7.7, 1.3 ) );
     float mid = wxNoise( p * 3.1 + vec3( 9.0 ) );
-    float fine = wxNoise( p * 14.0 );
     float blotch = smoothstep( 0.58, 0.78, broad * 0.6 + mid * 0.4 );
     float edgeW = 1.0 - smoothstep( 0.0, 0.2, wxEdge );
     float baseW = 1.0 - smoothstep( 0.0, 0.4, wxBase );
+    float fine = 0.0;
+    if ( blotch > 0.0 || edgeW > 0.0 ) fine = wxNoise( p * 14.0 );
     float amount = blotch * ( 0.1 + 0.9 * edgeW + 0.4 * baseW ) * ${e};
     amount *= 0.5 + fine;
     // Rims, corners and seams rust a little whether or not a patch is near.
@@ -190,10 +214,14 @@ const metal = (e: string): string => /* glsl */ `
     vec3 rust = mix( rustDark, rustLight, smoothstep( 0.3, 0.8, fine * 0.5 + mid * 0.5 ) );
     diffuseColor.rgb = mix( diffuseColor.rgb, rust, amount * 0.9 );
     // Surface: a fine grain, a faint brushed run and the odd scratch, paint
-    // chipped bright along the edges. Noise only (no texture), and skipped
+    // chipped bright along the edges. Noise only (no image), and skipped
     // where it would be too small to see.
     float near = 1.0 - smoothstep( 7.0, 20.0, length( vViewPosition ) );
-    if ( near > 0.01 ) {
+    // How big a pixel is on the surface (m): a pattern finer than about two
+    // pixels is faded out, not left to shimmer. (Past 27 cycles a metre, the
+    // coarsest here, all of them are.)
+    float px = length( fwidth( p ) ) * 0.7071;
+    if ( near > 0.01 && px * 27.2 < 0.5 ) {
       // Nothing about it repeats: the direction of the brushing, its scale and
       // how strong the grain is change from one place to the next, so two
       // cabinets never match. The direction and the scale are held to a few
@@ -203,25 +231,27 @@ const metal = (e: string): string => /* glsl */ `
       float sa = sin( turn );
       vec3 r = vec3( p.x * ca - p.z * sa, p.y, p.x * sa + p.z * ca );
       float scale = 0.8 + 0.22 * floor( wxNoise( p * 0.31 + vec3( 5.0 ) ) * 3.0 );
-      float strength = ( 0.3 + 0.7 * wxNoise( p * 0.57 + vec3( 29.0 ) ) ) * wxGate( p, 7.0 );
       bool upright = abs( vWxNrm.y ) < 0.6;
-      // How big a pixel is on the surface (m): a pattern finer than about two
-      // pixels is faded out, not left to shimmer.
-      float px = length( fwidth( p ) ) * 0.7071;
       float f1 = 1.0 - smoothstep( 0.18, 0.5, px * 52.0 * scale );
       float f2 = 1.0 - smoothstep( 0.18, 0.5, px * 118.0 * scale );
       float f3 = 1.0 - smoothstep( 0.18, 0.5, px * 64.0 * scale );
       float f4 = 1.0 - smoothstep( 0.18, 0.5, px * 34.0 * scale );
-      float g1 = wxNoise( r * 52.0 * scale );
-      float g2 = wxNoise( r * 118.0 * scale + vec3( 7.0 ) );
-      float run = upright
-        ? wxNoise( vec3( r.x * 64.0 * scale, r.y * 3.0, 1.0 ) )
-        : wxNoise( vec3( r.x * 64.0 * scale, 3.0, r.z * 6.0 ) );
-      float tex = ( g1 - 0.5 ) * 0.1 * f1 + ( g2 - 0.5 ) * 0.06 * f2 + ( run - 0.5 ) * 0.12 * f3;
-      diffuseColor.rgb *= 1.0 + tex * strength * near;
-      float scratchy = smoothstep( 0.35, 0.8, wxNoise( p * 0.8 + vec3( 41.0 ) ) );
-      float scratch = smoothstep( 0.9, 0.98, wxNoise( upright ? vec3( r.x * 34.0, r.y * 1.4, 2.0 ) : vec3( r.x * 34.0, 3.0, r.z * 2.0 ) ) );
-      diffuseColor.rgb += scratch * scratchy * 0.022 * f4 * near;
+      float g2 = 0.0;
+      if ( f2 > 0.0 ) g2 = wxNoise( r * 118.0 * scale + vec3( 7.0 ) );
+      if ( f1 > 0.0 || f2 > 0.0 || f3 > 0.0 ) {
+        float strength = ( 0.3 + 0.7 * wxNoise( p * 0.57 + vec3( 29.0 ) ) ) * wxGate( p, 7.0 );
+        float g1 = 0.5;
+        float run = 0.5;
+        if ( f1 > 0.0 ) g1 = wxNoise( r * 52.0 * scale );
+        if ( f3 > 0.0 ) run = wxNoise( upright ? vec3( r.x * 64.0 * scale, r.y * 3.0, 1.0 ) : vec3( r.x * 64.0 * scale, 3.0, r.z * 6.0 ) );
+        float tex = ( g1 - 0.5 ) * 0.1 * f1 + ( g2 - 0.5 ) * 0.06 * f2 + ( run - 0.5 ) * 0.12 * f3;
+        diffuseColor.rgb *= 1.0 + tex * strength * near;
+      }
+      if ( f4 > 0.0 ) {
+        float scratchy = smoothstep( 0.35, 0.8, wxNoise( p * 0.8 + vec3( 41.0 ) ) );
+        float scratch = smoothstep( 0.9, 0.98, wxNoise( upright ? vec3( r.x * 34.0, r.y * 1.4, 2.0 ) : vec3( r.x * 34.0, 3.0, r.z * 2.0 ) ) );
+        diffuseColor.rgb += scratch * scratchy * 0.022 * f4 * near;
+      }
       float chip = edgeW * smoothstep( 0.55, 0.8, g2 ) * f2 * ( 1.0 - amount );
       diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * 1.5 + 0.02, chip * 0.5 * near );
     }
@@ -245,19 +275,23 @@ const enamel = (e: string, mixed: boolean): string => /* glsl */ `
     float gate = wxGate( p, 3.0 );
     float broad = wxNoise( p * 1.1 + vec3( 3.0, 1.0, 7.0 ) );
     diffuseColor.rgb *= 0.96 + 0.08 * broad;
-    diffuseColor.rgb *= 1.0 + ( wxNoise( p * 20.0 ) - 0.5 ) * 0.03 * wxFine( px, 20.0 ) * near;
+    float peel = wxFine( px, 20.0 ) * near;
+    if ( peel > 0.0 ) diffuseColor.rgb *= 1.0 + ( wxNoise( p * 20.0 ) - 0.5 ) * 0.03 * peel;
     float edgeW = 1.0 - smoothstep( 0.0, 0.04, wxEdge );
     ${mixed ? "if ( vWxHalf.y < 0.0 ) edgeW = 0.0;" : ""}
-    float chipN = smoothstep( 0.66, 0.84, wxNoise( p * 55.0 + vec3( 5.0 ) ) ) * wxFine( px, 55.0 );
+    float chipN = 0.0;
+    float chipSeen = wxFine( px, 55.0 );
+    if ( edgeW > 0.0 && chipSeen > 0.0 && near > 0.0 ) chipN = smoothstep( 0.66, 0.84, wxNoise( p * 55.0 + vec3( 5.0 ) ) ) * chipSeen;
     float chip = clamp( edgeW * chipN * 1.2, 0.0, 1.0 ) * near * gate;
     diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * 0.55 + 0.03, chip * 0.7 );
     float baseW = 1.0 - smoothstep( 0.0, 0.5, wxBase );
-    float seed = smoothstep( 0.45, 0.75, wxNoise( p * 7.0 + vec3( 9.0 ) ) );
+    float seed = 0.0;
+    if ( edgeW > 0.0 || baseW > 0.0 ) seed = smoothstep( 0.45, 0.75, wxNoise( p * 7.0 + vec3( 9.0 ) ) );
     float rust = clamp( ( edgeW * 0.3 + baseW * 0.4 ) * seed * ${e} * gate + chip * 0.25, 0.0, 0.4 );
     diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.17, 0.075, 0.04 ), rust * 0.8 );
-    float drip = upright
-      ? smoothstep( 0.62, 0.86, wxNoise( vec3( ( p.x + p.z ) * 26.0, p.y * 0.9, 4.0 ) ) ) * wxFine( px, 26.0 )
-      : 0.0;
+    float drip = 0.0;
+    float dripSeen = wxFine( px, 26.0 );
+    if ( upright && dripSeen > 0.0 && near > 0.0 ) drip = smoothstep( 0.62, 0.86, wxNoise( vec3( ( p.x + p.z ) * 26.0, p.y * 0.9, 4.0 ) ) ) * dripSeen;
     diffuseColor.rgb *= 1.0 - 0.1 * drip * near * gate;
     if ( vWxNrm.y > 0.6 ) {
       diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.2, 0.19, 0.17 ), 0.12 * gate * wxNoise( p * 5.0 ) );
@@ -276,8 +310,9 @@ const steel = (e: string): string => /* glsl */ `
   {
     vec3 p = vWxPos;
     float px = wxPix( p );
-    float mott = wxNoise( p * 4.5 + vec3( 2.0 ) ) * 0.6 + wxNoise( p * 15.0 ) * 0.4 * wxFine( px, 15.0 );
-    float gate = wxGate( p, 17.0 );
+    float mott = wxNoise( p * 4.5 + vec3( 2.0 ) ) * 0.6;
+    float mottFine = wxFine( px, 15.0 );
+    if ( mottFine > 0.0 ) mott += wxNoise( p * 15.0 ) * 0.4 * mottFine;
     diffuseColor.rgb *= 0.9 + 0.16 * mott;
     diffuseColor.rgb *= vec3( 0.94, 0.98, 1.04 );
     bool upright = abs( vWxNrm.y ) < 0.6;
@@ -287,10 +322,15 @@ const steel = (e: string): string => /* glsl */ `
     diffuseColor.rgb *= 0.97 + 0.06 * rolled;
     float edgeW = 1.0 - smoothstep( 0.0, 0.14, wxEdge );
     float baseW = 1.0 - smoothstep( 0.0, 0.4, wxBase );
-    float seed = smoothstep( 0.35, 0.7, wxNoise( p * 3.0 + vec3( 8.0 ) ) );
-    float rust = clamp( ( edgeW * 0.55 + baseW * 0.5 ) * seed * ${e} * gate, 0.0, 0.5 );
-    vec3 rustCol = mix( vec3( 0.07, 0.036, 0.026 ), vec3( 0.17, 0.07, 0.04 ), wxNoise( p * 12.0 ) );
-    diffuseColor.rgb = mix( diffuseColor.rgb, rustCol, rust * 0.85 );
+    float rust = 0.0;
+    if ( edgeW > 0.0 || baseW > 0.0 ) {
+      float seed = smoothstep( 0.35, 0.7, wxNoise( p * 3.0 + vec3( 8.0 ) ) );
+      rust = clamp( ( edgeW * 0.55 + baseW * 0.5 ) * seed * ${e} * wxGate( p, 17.0 ), 0.0, 0.5 );
+    }
+    if ( rust > 0.0 ) {
+      vec3 rustCol = mix( vec3( 0.07, 0.036, 0.026 ), vec3( 0.17, 0.07, 0.04 ), wxNoise( p * 12.0 ) );
+      diffuseColor.rgb = mix( diffuseColor.rgb, rustCol, rust * 0.85 );
+    }
     wxAmount = rust;
     wxMetal = 1.0;
   }
@@ -312,9 +352,11 @@ const pipe = (e: string, mixed: boolean): string => /* glsl */ `
     float ring = exp( - pow( ( fract( l * 0.625 ) - 0.5 ) / 0.02, 2.0 ) );
     diffuseColor.rgb *= 1.0 - 0.4 * ring * wxFine( px, 20.0 );
     float flake = smoothstep( 0.6, 0.8, wxNoise( p * 5.5 + vec3( 4.0 ) ) ) * ${e} * gate;
-    float flakeEdge = smoothstep( 0.0, 0.35, wxNoise( p * 22.0 ) ) * wxFine( px, 22.0 );
+    float flakeEdge = 0.0;
+    float flakeSeen = wxFine( px, 22.0 );
+    if ( flake > 0.0 && flakeSeen > 0.0 ) flakeEdge = smoothstep( 0.0, 0.35, wxNoise( p * 22.0 ) ) * flakeSeen;
     float rust = clamp( flake * ( 0.55 + 0.45 * flakeEdge ), 0.0, 0.6 );
-    diffuseColor.rgb = mix( diffuseColor.rgb, mix( vec3( 0.07, 0.036, 0.026 ), vec3( 0.18, 0.08, 0.045 ), wxNoise( p * 14.0 ) ), rust * 0.85 );
+    if ( rust > 0.0 ) diffuseColor.rgb = mix( diffuseColor.rgb, mix( vec3( 0.07, 0.036, 0.026 ), vec3( 0.18, 0.08, 0.045 ), wxNoise( p * 14.0 ) ), rust * 0.85 );
     if ( vWxNrm.y > 0.5 ) {
       diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.21, 0.2, 0.18 ), 0.14 * gate * wxNoise( p * 6.0 ) );
     } else if ( vWxNrm.y < -0.2 ) {
@@ -337,14 +379,18 @@ const cast = (e: string): string => /* glsl */ `
     float near = 1.0 - smoothstep( 6.0, 18.0, length( vViewPosition ) );
     float gate = wxGate( p, 41.0 );
     diffuseColor.rgb *= 0.7 + 0.2 * wxNoise( p * 2.6 + vec3( 6.0 ) );
-    float pit = smoothstep( 0.7, 0.9, wxNoise( p * 34.0 + vec3( 3.0 ) ) ) * wxFine( px, 34.0 ) * near;
+    float pit = 0.0;
+    float pitSeen = wxFine( px, 34.0 ) * near;
+    if ( pitSeen > 0.0 ) pit = smoothstep( 0.7, 0.9, wxNoise( p * 34.0 + vec3( 3.0 ) ) ) * pitSeen;
     diffuseColor.rgb *= 1.0 - 0.3 * pit * gate;
     float cloud = wxNoise( p * 9.0 + vec3( 12.0 ) );
     diffuseColor.rgb *= 0.92 + 0.14 * cloud;
     float edgeW = 1.0 - smoothstep( 0.0, 0.07, wxEdge );
     diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.2, 0.19, 0.18 ), edgeW * smoothstep( 0.45, 0.7, cloud ) * 0.55 );
     float baseW = 1.0 - smoothstep( 0.0, 0.55, wxBase );
-    float grease = clamp( ( baseW * ( 0.5 + 0.5 * wxNoise( p * 5.0 ) ) + edgeW * 0.15 ) * gate, 0.0, 0.7 );
+    float oily = 0.0;
+    if ( baseW > 0.0 ) oily = baseW * ( 0.5 + 0.5 * wxNoise( p * 5.0 ) );
+    float grease = clamp( ( oily + edgeW * 0.15 ) * gate, 0.0, 0.7 );
     diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.035, 0.03, 0.026 ), grease * 0.6 );
     float rust = smoothstep( 0.62, 0.82, wxNoise( p * 4.0 + vec3( 21.0 ) ) ) * ${e} * 0.4 * gate;
     diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.15, 0.065, 0.04 ), rust );
@@ -367,14 +413,20 @@ const hazard = (e: string): string => /* glsl */ `
     float lane = wxNoise( p * 0.45 + vec3( 11.0 ) ) * 0.6 + wxNoise( p * 1.6 ) * 0.4;
     float edgeW = 1.0 - smoothstep( 0.0, 0.06, wxEdge );
     float worn = max( smoothstep( 0.5, 0.78, lane ), edgeW * 0.8 );
-    worn *= ( 0.45 + 0.9 * wxNoise( p * 13.0 + vec3( 7.0 ) ) ) * ( 0.4 + 0.6 * gate );
+    if ( worn > 0.0 ) worn *= ( 0.45 + 0.9 * wxNoise( p * 13.0 + vec3( 7.0 ) ) ) * ( 0.4 + 0.6 * gate );
     worn = clamp( worn, 0.0, 0.9 );
-    vec3 bare = vec3( 0.11, 0.105, 0.1 ) * ( 0.8 + 0.5 * wxNoise( p * 8.0 ) );
+    vec3 bare = vec3( 0.11, 0.105, 0.1 );
+    if ( worn > 0.0 ) bare *= 0.8 + 0.5 * wxNoise( p * 8.0 );
     diffuseColor.rgb = mix( diffuseColor.rgb * ( 0.9 + 0.2 * wxNoise( p * 1.3 ) ), bare, worn * 0.8 );
-    diffuseColor.rgb *= 1.0 + ( wxNoise( p * 60.0 ) - 0.5 ) * 0.06 * wxFine( px, 60.0 ) * near;
-    float scuff = smoothstep( 0.78, 0.92, wxNoise( vec3( p.x * 22.0, p.y * 1.5, p.z * 22.0 ) + 5.0 ) ) * wxFine( px, 22.0 );
-    diffuseColor.rgb *= 1.0 - 0.18 * scuff * near * gate;
-    float rust = clamp( worn * smoothstep( 0.45, 0.75, wxNoise( p * 6.0 + vec3( 2.0 ) ) ) * ${e} * 1.2, 0.0, 0.55 );
+    float grit = wxFine( px, 60.0 ) * near;
+    if ( grit > 0.0 ) diffuseColor.rgb *= 1.0 + ( wxNoise( p * 60.0 ) - 0.5 ) * 0.06 * grit;
+    float scuffSeen = wxFine( px, 22.0 );
+    if ( scuffSeen > 0.0 && near > 0.0 ) {
+      float scuff = smoothstep( 0.78, 0.92, wxNoise( vec3( p.x * 22.0, p.y * 1.5, p.z * 22.0 ) + 5.0 ) ) * scuffSeen;
+      diffuseColor.rgb *= 1.0 - 0.18 * scuff * near * gate;
+    }
+    float rust = 0.0;
+    if ( worn > 0.0 ) rust = clamp( worn * smoothstep( 0.45, 0.75, wxNoise( p * 6.0 + vec3( 2.0 ) ) ) * ${e} * 1.2, 0.0, 0.55 );
     diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.16, 0.07, 0.04 ), rust * 0.8 );
     wxAmount = rust;
     wxMetal = 1.0;
@@ -392,9 +444,11 @@ const wood = (e: string): string => /* glsl */ `
     float edgeW = 1.0 - smoothstep( 0.0, 0.12, wxEdge );
     float lowWorld = 1.0 - smoothstep( 0.0, 0.35, mod( p.y + 0.02, 4.0 ) );
     float low = max( 1.0 - smoothstep( 0.0, 0.35, wxBase ), lowWorld * 0.6 );
-    float dirt = ( 0.5 * edgeW + 0.9 * low ) * ( 0.4 + 0.6 * wxNoise( p * 4.0 ) );
+    float dirt = 0.5 * edgeW + 0.9 * low;
+    if ( dirt > 0.0 ) dirt *= 0.4 + 0.6 * wxNoise( p * 4.0 );
     diffuseColor.rgb *= 1.0 - 0.36 * dirt;
-    float mud = smoothstep( 0.6, 0.8, wxNoise( p * 7.0 + 5.0 ) ) * low;
+    float mud = 0.0;
+    if ( low > 0.0 ) mud = smoothstep( 0.6, 0.8, wxNoise( p * 7.0 + 5.0 ) ) * low;
     diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.03, 0.028, 0.025 ), mud * 0.6 );
     float streak = smoothstep( 0.58, 0.8, wxNoise( vec3( p.x * 5.0, p.y * 0.6, p.z * 5.0 ) + 2.0 ) );
     diffuseColor.rgb *= 1.0 - 0.28 * streak * ${e};
@@ -413,15 +467,16 @@ const concrete = (e: string): string => /* glsl */ `
     float foot = wall ? 1.0 - smoothstep( 0.0, 1.1, storey ) : 0.0;
     float patchN = wxNoise( p * 0.55 + 4.0 ) * 0.65 + wxNoise( p * 1.9 ) * 0.35;
     float damp = smoothstep( 0.54, 0.8, patchN );
-    float rise = foot * ( 0.35 + 0.65 * wxNoise( vec3( p.x * 1.7, p.y * 0.4, p.z * 1.7 ) ) );
+    float rise = 0.0;
+    if ( foot > 0.0 ) rise = foot * ( 0.35 + 0.65 * wxNoise( vec3( p.x * 1.7, p.y * 0.4, p.z * 1.7 ) ) );
     float corner = ( 1.0 - smoothstep( 0.0, 0.25, wxEdge ) ) * 0.4;
     float wet = clamp( damp * ( wall ? 0.5 : 0.75 ) * ${e} + rise * 0.65 * ${e} + corner * foot, 0.0, 1.0 );
-    float streak = wall
-      ? smoothstep( 0.62, 0.86, wxNoise( vec3( p.x * 3.0, p.y * 0.22, p.z * 3.0 ) + 7.0 ) ) * ${e}
-      : 0.0;
+    float streak = 0.0;
+    if ( wall ) streak = smoothstep( 0.62, 0.86, wxNoise( vec3( p.x * 3.0, p.y * 0.22, p.z * 3.0 ) + 7.0 ) ) * ${e};
     diffuseColor.rgb *= 1.0 - 0.2 * wet - 0.11 * streak;
     diffuseColor.rgb *= 1.0 - 0.09 * smoothstep( 0.4, 0.8, wxNoise( p * 0.9 + 13.0 ) );
-    float mould = smoothstep( 0.64, 0.86, wxNoise( p * 1.3 + 21.0 ) ) * smoothstep( 0.4, 0.8, wet );
+    float mould = 0.0;
+    if ( wet > 0.4 ) mould = smoothstep( 0.64, 0.86, wxNoise( p * 1.3 + 21.0 ) ) * smoothstep( 0.4, 0.8, wet );
     diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * vec3( 0.74, 0.93, 0.66 ), mould * 0.4 );
     wxAmount = wet;
     wxMasonry = 1.0;
@@ -432,7 +487,7 @@ const concrete = (e: string): string => /* glsl */ `
 /**
  * Broken concrete and stone: a coarse unevenness, light flecks of aggregate
  * where it has fractured, dark pits and hairline cracks, and dirt in the low
- * places. World-space noise (no texture), faded with distance where it would
+ * places. World-space noise (no image), faded with distance where it would
  * only shimmer.
  */
 const rubble = (): string => /* glsl */ `
@@ -440,8 +495,12 @@ const rubble = (): string => /* glsl */ `
     vec3 p = vWxPos;
     float near = 1.0 - smoothstep( 6.0, 18.0, length( vViewPosition ) );
     float coarse = wxNoise( p * 13.0 );
-    float agg = smoothstep( 0.6, 0.88, wxNoise( p * 46.0 + vec3( 3.0 ) ) ) * near;
-    float pit = smoothstep( 0.72, 0.92, wxNoise( p * 66.0 + vec3( 9.0 ) ) ) * near;
+    float agg = 0.0;
+    float pit = 0.0;
+    if ( near > 0.0 ) {
+      agg = smoothstep( 0.6, 0.88, wxNoise( p * 46.0 + vec3( 3.0 ) ) ) * near;
+      pit = smoothstep( 0.72, 0.92, wxNoise( p * 66.0 + vec3( 9.0 ) ) ) * near;
+    }
     float crack = ( 1.0 - smoothstep( 0.0, 0.03, abs( wxNoise( p * 8.0 + vec3( 5.0 ) ) - 0.5 ) ) ) * 0.8;
     float low = 1.0 - smoothstep( 0.0, 0.6, mod( p.y + 0.02, 4.0 ) );
 
@@ -459,7 +518,7 @@ const rubble = (): string => /* glsl */ `
     diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * 1.4 + 0.01, agg * 0.4 );
     diffuseColor.rgb *= 1.0 - 0.42 * pit;
     diffuseColor.rgb *= 1.0 - 0.3 * crack;
-    diffuseColor.rgb *= 1.0 - 0.4 * low * ( 0.5 + 0.5 * wxNoise( p * 3.0 ) );
+    if ( low > 0.0 ) diffuseColor.rgb *= 1.0 - 0.4 * low * ( 0.5 + 0.5 * wxNoise( p * 3.0 ) );
   }
 `;
 
@@ -470,7 +529,8 @@ const brick = (): string => /* glsl */ `
     float near = 1.0 - smoothstep( 5.0, 15.0, length( vViewPosition ) );
     float speck = wxNoise( p * 38.0 + vec3( 2.0 ) );
     float mortar = smoothstep( 0.58, 0.82, wxNoise( p * 17.0 + vec3( 7.0 ) ) );
-    float chip = smoothstep( 0.74, 0.92, wxNoise( p * 55.0 + vec3( 4.0 ) ) ) * near;
+    float chip = 0.0;
+    if ( near > 0.0 ) chip = smoothstep( 0.74, 0.92, wxNoise( p * 55.0 + vec3( 4.0 ) ) ) * near;
     float tint = wxNoise( p * 2.3 + vec3( 11.0 ) );
 
     diffuseColor.rgb *= 0.8 + 0.4 * speck;
@@ -626,6 +686,66 @@ const bump = (): string => /* glsl */ `
 `;
 
 /**
+ * Low graphics: in place of the wear, one flat shade of about its average, so
+ * that a surface is no lighter without it.
+ */
+const PLAIN_SHADE: Record<WearKind, number> = {
+  metal: 0.97,
+  wood: 0.78,
+  concrete: 0.86,
+  mixed: 0.88,
+  steel: 0.97,
+  enamel: 0.97,
+  pipe: 0.96,
+  cast: 0.78,
+  hazard: 0.8,
+};
+
+/**
+ * A program may read 16 textures. A lit material that receives shadows already
+ * reads the ten shadow maps (the most the map has: more and the roofs vanish),
+ * the lamp texture and three's table for specular light: what is left over is
+ * for the material's own maps and the wear's noise texture. A material with more
+ * maps than fit (the glowing signs: colour, emissive, normal, roughness) works
+ * its noise out instead.
+ */
+const TEXTURE_UNITS = 16;
+const UNITS_OF_THE_LIGHTING = 12;
+const MAP_SLOTS = [
+  "map",
+  "alphaMap",
+  "aoMap",
+  "bumpMap",
+  "displacementMap",
+  "emissiveMap",
+  "envMap",
+  "lightMap",
+  "metalnessMap",
+  "normalMap",
+  "roughnessMap",
+  "clearcoatMap",
+  "clearcoatNormalMap",
+  "clearcoatRoughnessMap",
+  "sheenColorMap",
+  "sheenRoughnessMap",
+  "specularColorMap",
+  "specularIntensityMap",
+  "thicknessMap",
+  "transmissionMap",
+  "iridescenceMap",
+  "iridescenceThicknessMap",
+  "anisotropyMap",
+] as const;
+
+/** Whether the noise texture fits in this material's program beside its own maps. */
+export function fitsWearLattice(material: THREE.Material): boolean {
+  const slots = material as unknown as Record<string, unknown>;
+  const own = MAP_SLOTS.filter((slot) => Boolean(slots[slot])).length;
+
+  return UNITS_OF_THE_LIGHTING + own + 1 <= TEXTURE_UNITS;
+}
+
+/**
  * Weathers a material in place (and returns it). It adds to whatever
  * `onBeforeCompile` and program key the material has, so a material that
  * already warps its own coordinates keeps doing so. Done once per material.
@@ -653,7 +773,25 @@ export function weather<T extends THREE.MeshStandardMaterial>(
   material.onBeforeCompile = (shader, renderer) => {
     before.call(material, shader, renderer);
 
+    // (A deck keeps its wear: the tread plate is what makes it read as a floor.
+    // The program key stays as it is: merging boxes reads the kind from it.)
+    if (lowGraphics() && !deck) {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <color_fragment>",
+        `#include <color_fragment>
+diffuseColor.rgb *= ${PLAIN_SHADE[kind].toFixed(2)};`,
+      );
+
+      return;
+    }
+
     shader.uniforms.wearExposure = { value: Number(exposure.toFixed(3)) };
+
+    const lattice = fitsWearLattice(material);
+
+    if (lattice) {
+      shader.uniforms.wxLattice = { value: wearLattice() };
+    }
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -671,7 +809,7 @@ export function weather<T extends THREE.MeshStandardMaterial>(
     shader.fragmentShader = shader.fragmentShader
       .replace(
         "#include <common>",
-        `#include <common>\nuniform float wearExposure;\n${COMMON(mixed)}\n${NOISE}`,
+        `#include <common>\nuniform float wearExposure;\n${COMMON(mixed)}\n${noise(lattice)}`,
       )
       .replace(
         "#include <color_fragment>",
@@ -687,7 +825,9 @@ ${deck ? bump() : ""}`,
         `#include <metalnessmap_fragment>\n${surface()}`,
       );
   };
-  material.customProgramCacheKey = () => key;
+  // (Which noise it is lies in the key too: the shader text differs.)
+  material.customProgramCacheKey = () =>
+    fitsWearLattice(material) ? `${key}|lattice` : key;
   material.needsUpdate = true;
 
   return material;
