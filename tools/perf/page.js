@@ -736,6 +736,8 @@
     overhead,
     inventory,
     scenarios: () => list.map(({ id, group, ms, room }) => ({ id, group, ms, room })),
+    // One scenario's own parts, for lamps.js (the lamp profiler).
+    scenario: (id) => list.find((x) => x.id === id),
     async run(id) {
       const s = list.find((x) => x.id === id);
       await s.setup();

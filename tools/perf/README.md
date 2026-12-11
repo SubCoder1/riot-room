@@ -20,9 +20,29 @@ npm run perf:audit -- igpu --instead=src/a.ts:path/copy.ts   # build from a save
 npm run perf:audit -- dev --off=depthfirst,shadowcache   # without those two
 npm run perf:audit -- igpu --query=msaa=2     # extra address options (here the experimental 2-sample path)
 npm run perf:audit -- dev --committed=src/world/LightRegions.ts   # that file as at HEAD
+npm run perf:audit -- igpu --lamps=inventory --views=chamber-south,chamber-combat   # the lamp profiler (below)
 ```
 
 Results: `shots.local/perf-audit/<profile>-<pass>.json`.
+
+### The lamp profiler (`lamps.js`)
+
+`--lamps=<mode>` replaces the scenarios with a lamp-by-lamp measurement in the views
+named by `--views=` (scenario ids, default `chamber-south`). It is injected by the
+runner and changes no game file; nothing it does is saved in the map.
+
+| Mode        | What it does                                                                                                                                                                              |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `inventory` | no change: lamps lit, shadow lamps and their map draws per frame (GPU time from `EXT_disjoint_timer_query_webgl2`, CPU time, calls, triangles, cache kind), shadow pass against main pass |
+| `groups`    | `frozen` (maps not redrawn), `silenced` (intensity 0: no reads, no lighting, map still drawn), for the sky, the other shadow lamps, all                                                   |
+| `lamps`     | the same, each shadow lamp alone                                                                                                                                                          |
+| `structure` | `noshadow` (castShadow off) and `off` (visible off), for the groups and each lamp; the shaders are rebuilt, so an unrecorded warm-up sweep runs before the recorded one                   |
+| `far`       | the lamps out of the game's map-redraw reach (`@far`) and the ones in it (`@near`) gone or shadowless                                                                                     |
+| `census`    | over many poses, how many shadow lamps could reach the view, and how many are within the map-redraw reach                                                                                 |
+
+Every change is bracketed by a baseline before and after it (`before`/`after` in the
+file). `--only-changes=word,word` runs the changes whose label has those words.
+Results: `shots.local/perf-audit/<profile>-lamps-<mode>[-tag].json`.
 
 Needs Windows and Chrome (`CHROME_PATH` to point elsewhere). Uses ports 5195 and
 9337 and a throw-away browser profile under `node_modules/.cache`. Close other

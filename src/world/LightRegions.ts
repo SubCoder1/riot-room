@@ -735,9 +735,22 @@ ${LAMP_DATA_GLSL}`;
     ],
   ] as const) {
     if (begin.includes(info)) {
+      // A pixel at or beyond the lamp's reach gets exactly nothing from it (the
+      // distance falloff ends in a saturate that is 0 there), so it is not asked
+      // for its direction, distance and two pow() calls: three's own loops over
+      // the lamps with shadows ran those for every pixel, however far the lamp.
       begin = begin.replace(
         info,
-        `${info}
+        `{
+			vec3 lrReach = ${light}.position - geometryPosition;
+			if ( ${light}.distance > 0.0 && dot( lrReach, lrReach ) >= ${light}.distance * ${light}.distance ) {
+				directLight.color = vec3( 0.0 );
+				directLight.direction = vec3( 0.0, 0.0, 1.0 );
+				directLight.visible = false;
+			} else {
+				${info}
+			}
+		}
 		// (Out of its reach or its cone, its colour is nil already: no need to ask.)
 		if ( directLight.visible ) directLight.color *= lrAllow( ${light}.decay, lrInRoom, lrAtDoor, ${light}.position );
 		directLight.visible = directLight.visible && directLight.color != vec3( 0.0 );`,

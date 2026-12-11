@@ -58,6 +58,12 @@ const query = [
   ...(lowGraphics ? ["graphics=low"] : []),
   ...(extra ? [extra] : []),
 ].join("&");
+// The lamp profiler (lamps.js) instead of the scenarios: --lamps=inventory|groups|lamps|each|structure|far|census
+// --views=chamber-south,... (scenario ids) and --only-changes=word,word (keeps the
+// changes whose label has one of the words). Results: <profile>-lamps-<tag>.json
+const lampsMode = option("lamps");
+const lampViews = option("views")?.split(",") ?? ["chamber-south"];
+const lampOnly = option("only-changes")?.split(",") ?? null;
 // Builds these files as last committed, for a "before": --committed=src/a.ts,src/b.ts
 const committed = option("committed")?.split(",") ?? [];
 // Or builds files from saved copies: --instead=src/a.ts:path/to/copy.ts,...
@@ -372,6 +378,25 @@ try {
             console.log(
               `cost of measuring: ${JSON.stringify(result.overhead)}`,
             );
+          }
+          if (lampsMode) {
+            await evaluate(
+              fs.readFileSync(path.join(ROOT, "tools/perf/lamps.js"), "utf8"),
+            );
+            const lampFile = path.join(
+              OUT,
+              `${name}-lamps-${[lampsMode, tag].filter(Boolean).join("-")}.json`,
+            );
+            result.lamps = await evaluate(
+              `__lamps.main(${JSON.stringify({ mode: lampsMode, views: lampViews, only: lampOnly })})`,
+            );
+            fs.writeFileSync(lampFile, JSON.stringify(result, null, 1));
+            console.log(`lamps: ${lampFile}`);
+            if (problems.length)
+              console.log(
+                `console:\n${[...new Set(problems)].slice(0, 12).join("\n")}`,
+              );
+            return;
           }
           const list = await evaluate("__audit.scenarios()");
           for (const s of list) {
